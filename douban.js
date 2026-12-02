@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；可附带该条目的豆瓣热评；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.2.1",
+  version: "0.2.2",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -645,6 +645,8 @@ async function loadSuggestionItems(params = {}) {
 }
 
 // ==================== 详情：热评卡 → 豆瓣原生详情 ====================
+// 卡片放热评（首页热评条吃的是 description），详情页放豆瓣自己的简介：
+// 宿主展示的是我们返回的字段，所以这里显式给原生简介，别再把热评带进详情。
 
 async function loadDetail(link) {
   var m = /^douban:(movie|tv):(\d+)$/.exec(String(link || ""));
@@ -658,12 +660,6 @@ async function loadDetail(link) {
     console.log("[豆瓣详情] " + type + "/" + id + " 取失败：" + (e && e.message ? e.message : e));
   }
 
-  var comments = await fetchHotComments(type, id, 3, null);
-  var commentText = comments
-    .map(function (c) {
-      return _commentLine(c, true, 400);
-    })
-    .join("\n");
   var intro = _collapse(detail && detail.intro).replace(/©豆瓣/g, "").trim();
 
   var item = { id: id, type: "douban" };
@@ -674,12 +670,7 @@ async function loadDetail(link) {
     var cs = _clip(detail.card_subtitle, 60);
     item.subtitle = cs && cs.indexOf(detail.year) === 0 ? cs : detail.year + (cs ? " · " + cs : "");
   }
-
-  // 热评在前、简介在后：宿主用 description 还是原生简介，都不会丢热评
-  var parts = [];
-  if (commentText) parts.push("【豆瓣热评】\n" + commentText);
-  if (intro) parts.push(intro);
-  if (parts.length) item.description = parts.join("\n\n");
+  if (intro) item.description = intro;
 
   return item;
 }
