@@ -1,10 +1,12 @@
-// 豆瓣个性化推荐（CookieCloud 自动提供登录态）+ 豆瓣热评
+// 豆瓣个性化推荐（CookieCloud 自动提供登录态）+ 卡片热评
+// 条目一律是宿主原生 douban 类型（详情页/播放/资源/弹幕全部交回宿主），
+// 只在 description 里附带豆瓣热评，供首页热评条（如 makka03）显示。
 WidgetMetadata = {
   id: "zen.douban.recommend",
   title: "豆瓣个性化推荐",
-  description: "根据豆瓣个人口味生成推荐列表；可附带该条目的豆瓣热评；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
+  description: "根据豆瓣个人口味生成推荐列表；卡片可附带豆瓣热评；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.2.2",
+  version: "0.3.0",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -30,23 +32,11 @@ WidgetMetadata = {
           type: "enumeration",
           value: "1",
           description:
-            "1 条用推荐接口自带的热评（零额外请求）；3 条才逐条抓「最有用短评」。首页热评条只能显示 1 条，所以热评卡的列表固定 1 条，详情页始终 3 条；原生卡列表才会显示 3 条",
+            "1 条用推荐接口自带的热评（零额外请求，首页热评条推荐的用法）；3 条才逐条抓「最有用短评」，一页 40 部约多 40 个请求，首页热评条只会显示最后一条的作者",
           enumOptions: [
             { title: "关闭", value: "off" },
             { title: "1 条（推荐）", value: "1" },
             { title: "3 条（较慢）", value: "3" },
-          ],
-        },
-        {
-          name: "hot_style",
-          title: "热评展示",
-          type: "enumeration",
-          value: "card",
-          description:
-            "热评卡：副标题与简介都是热评，点进去还原豆瓣原生详情；原生卡：保留豆瓣自带卡片样式，热评放在副标题与简介里",
-          enumOptions: [
-            { title: "热评卡（参考 Makka）", value: "card" },
-            { title: "原生豆瓣卡", value: "native" },
           ],
         },
         {
@@ -524,10 +514,6 @@ async function loadSuggestionItems(params = {}) {
 
   var hotRaw = _p(params, "hot_comment");
   var hotCount = hotRaw === "off" || hotRaw === "0" ? 0 : Math.min(Number(hotRaw) || 1, 3);
-  var style = _p(params, "hot_style") === "native" ? "native" : "card";
-  // 首页热评条（如 makka03）只吃 item.description 里的一条「正文 —— 作者」，多条会糊在一起；
-  // 所以热评卡的列表固定只放 1 条，多条只给原生卡列表 + 详情页。
-  var listCount = style === "card" ? Math.min(hotCount, 1) : hotCount;
 
   var cred = await resolveDoubanCookie(params);
   var url =
@@ -570,55 +556,37 @@ async function loadSuggestionItems(params = {}) {
   });
 
   // 2) 需要多条热评时按条目补抓；只要 1 条且接口自带，就不发请求
-  if (listCount > 0) {
+  if (hotCount > 0) {
     var needFetch = raws.filter(function (r) {
-      return listCount > 1 || !r.inline.length;
+      return hotCount > 1 || !r.inline.length;
     });
     if (needFetch.length) {
       var fetched = await _mapBatched(needFetch, 8, function (r) {
-        return fetchHotComments(r.type, r.id, listCount, cred);
+        return fetchHotComments(r.type, r.id, hotCount, cred);
       });
       needFetch.forEach(function (r, i) {
-        if (fetched[i] && fetched[i].length) r.comments = fetched[i].slice(0, listCount);
+        if (fetched[i] && fetched[i].length) r.comments = fetched[i].slice(0, hotCount);
       });
     }
   }
 
-  // 3) 输出条目
+  // 3) 输出条目：一律用宿主原生的 douban 条目，播放/资源/弹幕/详情全部照旧，
+  //    只在 description 里带上热评（首页热评条读的就是这个字段）。
   var out = raws.map(function (r) {
-    var comments = listCount > 0 ? r.comments || r.inline : [];
+    var comments = hotCount > 0 ? r.comments || r.inline : [];
     var desc = comments
       .map(function (c) {
-        return _commentLine(c, style === "native", 220);
+        return c.text + (c.author ? " —— " + c.author : "");
       })
       .join("\n");
     var first = comments.length ? _clip(_commentLine(comments[0], false), 90) : "";
 
-    if (style === "native") {
-      var nativeItem = { id: r.id, type: "douban" };
-      if (r.title) nativeItem.title = r.title;
-      if (first) nativeItem.subtitle = first;
-      if (desc) nativeItem.description = desc;
-      if (r.rating) nativeItem.rating = r.rating;
-      return nativeItem;
-    }
-
-    var link = "douban:" + r.type + ":" + r.id;
-    var card = {
-      id: link,
-      type: "url",
-      link: link,
-      title: r.title || r.cardSubtitle || r.id,
-      subtitle: first || r.cardSubtitle,
-      description: desc || r.cardSubtitle,
-    };
-    if (r.poster) {
-      card.posterPath = r.poster;
-      // 豆瓣图床对无 Referer 的请求回 418，宿主加载图片时带上豆瓣 Referer 才拿得到图
-      card.customHeaders = { Referer: "https://m.douban.com/", "User-Agent": DB_UA };
-    }
-    if (r.rating) card.rating = r.rating;
-    return card;
+    var item = { id: r.id, type: "douban" };
+    if (r.title) item.title = r.title;
+    if (first) item.subtitle = first;
+    if (desc) item.description = desc;
+    if (r.rating) item.rating = r.rating;
+    return item;
   });
 
   var withComment = out.filter(function (it) {
@@ -633,8 +601,6 @@ async function loadSuggestionItems(params = {}) {
       page +
       " 页，登录态：" +
       (cred ? "有" : "无") +
-      "，样式：" +
-      style +
       "，热评：" +
       (hotCount || "关") +
       "，命中 " +
@@ -642,35 +608,4 @@ async function loadSuggestionItems(params = {}) {
       " 条）"
   );
   return out;
-}
-
-// ==================== 详情：热评卡 → 豆瓣原生详情 ====================
-// 卡片放热评（首页热评条吃的是 description），详情页放豆瓣自己的简介：
-// 宿主展示的是我们返回的字段，所以这里显式给原生简介，别再把热评带进详情。
-
-async function loadDetail(link) {
-  var m = /^douban:(movie|tv):(\d+)$/.exec(String(link || ""));
-  if (!m) throw new Error("无法识别的豆瓣链接：" + link);
-  var type = m[1], id = m[2];
-
-  var detail = null;
-  try {
-    detail = await _getJson("https://m.douban.com/rexxar/api/v2/" + type + "/" + id, _dbHeaders(type, null));
-  } catch (e) {
-    console.log("[豆瓣详情] " + type + "/" + id + " 取失败：" + (e && e.message ? e.message : e));
-  }
-
-  var intro = _collapse(detail && detail.intro).replace(/©豆瓣/g, "").trim();
-
-  var item = { id: id, type: "douban" };
-  if (detail && detail.title) item.title = detail.title;
-  if (detail && detail.cover_url) item.posterPath = detail.cover_url;
-  if (detail && detail.rating && detail.rating.value) item.rating = Number(detail.rating.value);
-  if (detail && detail.year) {
-    var cs = _clip(detail.card_subtitle, 60);
-    item.subtitle = cs && cs.indexOf(detail.year) === 0 ? cs : detail.year + (cs ? " · " + cs : "");
-  }
-  if (intro) item.description = intro;
-
-  return item;
 }
