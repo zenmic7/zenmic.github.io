@@ -1,12 +1,10 @@
-// 豆瓣个性化推荐（CookieCloud 自动提供登录态）+ 卡片热评
-// 列表：豆瓣推荐接口 → 每条按「片名+年份」匹配 TMDB，命中后输出 url 条目（带热评文案 + TMDB 海报），
-// loadDetail 把详情页交回宿主原生 TMDB 页（资源/播放/弹幕/任务都在），介绍用豆瓣原生简介。
+// 豆瓣个性化推荐（CookieCloud 自动提供登录态）
 WidgetMetadata = {
   id: "zen.douban.recommend",
   title: "豆瓣个性化推荐",
-  description: "根据豆瓣个人口味生成推荐列表；卡片可附带豆瓣热评，详情页保留原生简介与资源；登录态由 CookieCloud 自动获取",
+  description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.4.0",
+  version: "0.1.1",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -26,31 +24,6 @@ WidgetMetadata = {
           ],
         },
         { name: "page", title: "页码", type: "page" },
-        {
-          name: "hot_comment",
-          title: "豆瓣热评",
-          type: "enumeration",
-          value: "1",
-          description:
-            "1 条用推荐接口自带的热评（零额外请求，首页热评条推荐的用法）；3 条才逐条抓「最有用短评」，一页 40 部约多 40 个请求，首页热评条只会显示最后一条的作者",
-          enumOptions: [
-            { title: "关闭", value: "off" },
-            { title: "1 条（推荐）", value: "1" },
-            { title: "3 条（较慢）", value: "3" },
-          ],
-        },
-        {
-          name: "tmdb_style",
-          title: "条目身份",
-          type: "enumeration",
-          value: "auto",
-          description:
-            "自动匹配 TMDB（推荐）：卡片带热评，详情页走原生 TMDB（豆瓣简介 + 资源/播放/弹幕都在），海报由 TMDB 提供；关闭：条目原样交回宿主豆瓣条目（详情照旧，但卡片文案不一定能显示热评）",
-          enumOptions: [
-            { title: "自动匹配 TMDB（推荐）", value: "auto" },
-            { title: "关闭（纯豆瓣条目）", value: "off" },
-          ],
-        },
         {
           name: "cc_host",
           title: "CookieCloud 地址",
@@ -435,154 +408,11 @@ async function resolveDoubanCookie(params) {
   return null;
 }
 
-// ---- 热评工具 ----
-
-function _collapse(s) {
-  return String(s === undefined || s === null ? "" : s)
-    .replace(/\s+/g, " ")
-    .trim();
-}
-function _clip(s, n) {
-  s = _collapse(s);
-  return s.length > n ? s.slice(0, n - 1) + "…" : s;
-}
-function _commentLine(c, withVotes, maxLen) {
-  if (!c || !c.text) return "";
-  var text = maxLen ? _clip(c.text, maxLen) : c.text;
-  var line = text + (c.author ? " —— " + c.author : "");
-  if (withVotes && c.votes > 0) line += "（" + c.votes + " 有用）";
-  return line;
-}
-function _dbHeaders(type, cred) {
-  var headers = {
-    Referer: type === "tv" ? "https://m.douban.com/tv/" : "https://m.douban.com/movie/",
-    "User-Agent": DB_UA,
-    "X-Requested-With": "XMLHttpRequest",
-  };
-  if (cred && cred.cookie) headers.Cookie = cred.cookie;
-  return headers;
-}
-async function _getJson(url, headers) {
-  var res = await Widget.http.get(url, { headers: headers });
-  var data = res && res.data !== undefined ? res.data : res;
-  if (typeof data === "string") {
-    try {
-      data = JSON.parse(data);
-    } catch (e) {
-      data = null;
-    }
-  }
-  return data;
-}
-
-// 取该条目「最有用短评」。失败时返回 []，不抛错（热评是增强项，不能拖垮列表）
-async function fetchHotComments(type, id, count, cred) {
-  var out = [];
-  if (!id || !(count > 0)) return out;
-  var url =
-    "https://m.douban.com/rexxar/api/v2/" +
-    type +
-    "/" +
-    id +
-    "/interests?count=" +
-    count +
-    "&order_by=hot" +
-    "&ck=" +
-    (cred && cred.ck ? encodeURIComponent(cred.ck) : "");
-  try {
-    var data = await _getJson(url, _dbHeaders(type, cred));
-    var list = (data && data.interests) || [];
-    list.forEach(function (it) {
-      var text = _collapse(it && it.comment);
-      if (!text) return;
-      out.push({
-        text: text,
-        author: _collapse(it && it.user ? it.user.name : ""),
-        votes: Number(it && it.vote_count) || 0,
-      });
-    });
-  } catch (e) {
-    console.log("[豆瓣热评] " + type + "/" + id + " 取失败：" + (e && e.message ? e.message : e));
-  }
-  return out;
-}
-
-// 分批并发，避免一页 40 个请求同时打过去
-async function _mapBatched(list, size, fn) {
-  var out = [];
-  for (var i = 0; i < list.length; i += size) {
-    var chunk = list.slice(i, i + size);
-    var res = await Promise.all(chunk.map(fn));
-    for (var j = 0; j < res.length; j++) out.push(res[j]);
-  }
-  return out;
-}
-
-// ---- TMDB 身份匹配（Makka 那套的前提：条目必须有 TMDB id）----
-
-function _normTitle(s) {
-  return String(s || "")
-    .toLowerCase()
-    .replace(/[\s\u00b7·:：,，.。!！?？'"“”‘’《》()（）\-—~·]/g, "");
-}
-
-// 用豆瓣片名 + 年份去 TMDB 搜一次，只接受「片名一致且年份相差 ≤1」的结果，避免认错片
-async function findTmdb(type, title, year) {
-  if (!title || !Widget.tmdb) return null;
-  var y = Number(year) || 0;
-  var tries = y ? [{ query: title, year: year }, { query: title }] : [{ query: title }];
-  for (var t = 0; t < tries.length; t++) {
-    var body;
-    try {
-      body = await Widget.tmdb.get("search/" + type, {
-        params: { query: tries[t].query, year: tries[t].year, language: "zh-CN", page: 1 },
-      });
-    } catch (e) {
-      console.log("[TMDB] 搜索失败 " + title + "：" + (e && e.message ? e.message : e));
-      continue;
-    }
-    var list = (body && body.results) || [];
-    var target = _normTitle(title);
-    for (var i = 0; i < list.length; i++) {
-      var c = list[i];
-      var name = _normTitle(c.title || c.name);
-      var orig = _normTitle(c.original_title || c.original_name);
-      if (name !== target && orig !== target) continue;
-      var cy = Number(String(c.release_date || c.first_air_date || "").slice(0, 4)) || 0;
-      if (y && cy && Math.abs(cy - y) > 1) continue;
-      return {
-        id: c.id,
-        posterPath: c.poster_path || "",
-        backdropPath: c.backdrop_path || "",
-        mediaType: type,
-      };
-    }
-    // 拿不到片名完全一致的，只在「唯一结果且年份吻合」时兜底
-    if (list.length === 1 && y) {
-      var only = list[0];
-      var oy = Number(String(only.release_date || only.first_air_date || "").slice(0, 4)) || 0;
-      if (oy === y) {
-        return {
-          id: only.id,
-          posterPath: only.poster_path || "",
-          backdropPath: only.backdrop_path || "",
-          mediaType: type,
-        };
-      }
-    }
-  }
-  return null;
-}
-
 async function loadSuggestionItems(params = {}) {
   var type = _p(params, "type") === "tv" ? "tv" : "movie";
   var page = Number(params.page) || 1;
   var count = 40;
   var start = (page - 1) * count;
-
-  var hotRaw = _p(params, "hot_comment");
-  var hotCount = hotRaw === "off" || hotRaw === "0" ? 0 : Math.min(Number(hotRaw) || 1, 3);
-  var tmdbOn = _p(params, "tmdb_style") !== "off";
 
   var cred = await resolveDoubanCookie(params);
   var url =
@@ -595,142 +425,36 @@ async function loadSuggestionItems(params = {}) {
     "&ck=" +
     (cred && cred.ck ? encodeURIComponent(cred.ck) : "");
 
-  var data = await _getJson(url, _dbHeaders(type, cred));
+  var headers = {
+    Referer: "https://m.douban.com/movie",
+    "User-Agent": DB_UA,
+    "X-Requested-With": "XMLHttpRequest",
+  };
+  if (cred && cred.cookie) headers.Cookie = cred.cookie;
+
+  var res = await Widget.http.get(url, { headers: headers });
+  var data = res && res.data !== undefined ? res.data : res;
+  if (typeof data === "string") {
+    try {
+      data = JSON.parse(data);
+    } catch (e) {
+      data = null;
+    }
+  }
   if (!data || !data.items) {
     console.log("[豆瓣推荐] 无数据返回");
-    throw new Error("豆瓣推荐接口没有返回数据，请检查 CookieCloud 配置或稍后重试");
+    return [];
   }
 
-  // 1) 先整理候选条目（保留接口自带的那 1 条热评，零额外请求）
-  var raws = [], seen = {};
+  var out = [], seen = {};
   data.items.forEach(function (it) {
     if (!it || it.id === undefined || it.id === null) return;
     if (it.type !== "movie" && it.type !== "tv") return;
     var id = String(it.id);
     if (seen[id]) return;
     seen[id] = 1;
-    var inline = _collapse(it.comment && it.comment.comment);
-    raws.push({
-      id: id,
-      type: it.type,
-      title: _collapse(it.title),
-      cardSubtitle: _collapse(it.card_subtitle),
-      poster: _collapse(it.pic && it.pic.large ? it.pic.large : it.pic && it.pic.normal),
-      rating: it.rating && Number(it.rating.value) ? Number(it.rating.value) : 0,
-      year: _collapse(it.year),
-      inline: inline
-        ? [{ text: inline, author: _collapse(it.comment.user && it.comment.user.name), votes: 0 }]
-        : [],
-    });
+    out.push({ id: id, type: "douban" });
   });
-
-  // 2) 需要多条热评时按条目补抓；只要 1 条且接口自带，就不发请求
-  if (hotCount > 0) {
-    var needFetch = raws.filter(function (r) {
-      return hotCount > 1 || !r.inline.length;
-    });
-    if (needFetch.length) {
-      var fetched = await _mapBatched(needFetch, 8, function (r) {
-        return fetchHotComments(r.type, r.id, hotCount, cred);
-      });
-      needFetch.forEach(function (r, i) {
-        if (fetched[i] && fetched[i].length) r.comments = fetched[i].slice(0, hotCount);
-      });
-    }
-  }
-
-  // 3) TMDB 身份匹配：有 id 才能既保热评又拿回原生详情 + 资源/播放（Makka 的做法）
-  var matched = 0;
-  if (tmdbOn) {
-    var hits = await _mapBatched(raws, 8, function (r) {
-      return findTmdb(r.type, r.title, r.year);
-    });
-    raws.forEach(function (r, i) {
-      if (hits[i]) {
-        r.tmdb = hits[i];
-        matched++;
-      }
-    });
-  }
-
-  // 4) 输出条目
-  var out = raws.map(function (r) {
-    var comments = hotCount > 0 ? r.comments || r.inline : [];
-    var desc = comments
-      .map(function (c) {
-        return c.text + (c.author ? " —— " + c.author : "");
-      })
-      .join("\n");
-    var first = comments.length ? _clip(_commentLine(comments[0], false), 90) : "";
-
-    if (r.tmdb) {
-      // 热评卡：url 条目 + tmdb 链接；文案（含热评）由我们给，详情页 loadDetail 交回原生 TMDB
-      var link = "db:" + r.type + ":" + r.id + ":" + r.tmdb.id;
-      var card = {
-        id: "tmdb:" + r.type + ":" + r.tmdb.id,
-        type: "url",
-        link: link,
-        title: r.title || r.cardSubtitle || String(r.id),
-        mediaType: r.type,
-      };
-      if (first) card.subtitle = first;
-      if (desc) card.description = desc;
-      if (r.tmdb.posterPath) card.posterPath = r.tmdb.posterPath;
-      if (r.tmdb.backdropPath) card.backdropPath = r.tmdb.backdropPath;
-      if (r.rating) card.rating = r.rating;
-      return card;
-    }
-
-    // 匹配不到 TMDB 的，退回原生豆瓣条目（跟旧版一致，宁可不显示热评也不认错片）
-    var plain = { id: r.id, type: "douban" };
-    if (r.title) plain.title = r.title;
-    return plain;
-  });
-
-  var withComment = out.filter(function (it) {
-    return !!(it.description && it.type === "url");
-  }).length;
-  console.log(
-    "[豆瓣推荐] 返回 " +
-      out.length +
-      " 条（" +
-      type +
-      " 第 " +
-      page +
-      " 页，登录态：" +
-      (cred ? "有" : "无") +
-      "，TMDB 命中 " +
-      matched +
-      "/" +
-      raws.length +
-      "，热评：" +
-      (hotCount || "关") +
-      "，带热评 " +
-      withComment +
-      " 条）"
-  );
+  console.log("[豆瓣推荐] 返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
   return out;
-}
-
-// ==================== 详情：交回原生 TMDB 页，介绍用豆瓣简介 ====================
-
-async function loadDetail(link) {
-  var m = /^db:(movie|tv):(\d+):(\d+)$/.exec(String(link || ""));
-  if (!m) throw new Error("无法识别的条目链接：" + link);
-  var type = m[1], doubanId = m[2], tmdbId = Number(m[3]);
-
-  var intro = "", title = "";
-  try {
-    var detail = await _getJson("https://m.douban.com/rexxar/api/v2/" + type + "/" + doubanId, _dbHeaders(type, null));
-    intro = _collapse(detail && detail.intro).replace(/©豆瓣/g, "").trim();
-    title = _collapse(detail && detail.title);
-  } catch (e) {
-    console.log("[豆瓣简介] " + type + "/" + doubanId + " 取失败：" + (e && e.message ? e.message : e));
-  }
-
-  // 返回 tmdb 类型 = 宿主开内置 TMDB 详情页（资源/播放/弹幕/任务都在），description 用豆瓣原生简介
-  var item = { id: tmdbId, type: "tmdb", mediaType: type };
-  if (title) item.title = title;
-  if (intro) item.description = intro;
-  return item;
 }
