@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；可附带该条目的豆瓣热评；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.2.0",
+  version: "0.2.1",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -30,7 +30,7 @@ WidgetMetadata = {
           type: "enumeration",
           value: "1",
           description:
-            "1 条取自推荐接口自带的热评（零额外请求）；3 条会按条目再抓一次「最有用短评」，一页 40 部约多 40 个请求",
+            "1 条用推荐接口自带的热评（零额外请求）；3 条才逐条抓「最有用短评」。首页热评条只能显示 1 条，所以热评卡的列表固定 1 条，详情页始终 3 条；原生卡列表才会显示 3 条",
           enumOptions: [
             { title: "关闭", value: "off" },
             { title: "1 条（推荐）", value: "1" },
@@ -525,6 +525,9 @@ async function loadSuggestionItems(params = {}) {
   var hotRaw = _p(params, "hot_comment");
   var hotCount = hotRaw === "off" || hotRaw === "0" ? 0 : Math.min(Number(hotRaw) || 1, 3);
   var style = _p(params, "hot_style") === "native" ? "native" : "card";
+  // 首页热评条（如 makka03）只吃 item.description 里的一条「正文 —— 作者」，多条会糊在一起；
+  // 所以热评卡的列表固定只放 1 条，多条只给原生卡列表 + 详情页。
+  var listCount = style === "card" ? Math.min(hotCount, 1) : hotCount;
 
   var cred = await resolveDoubanCookie(params);
   var url =
@@ -567,26 +570,26 @@ async function loadSuggestionItems(params = {}) {
   });
 
   // 2) 需要多条热评时按条目补抓；只要 1 条且接口自带，就不发请求
-  if (hotCount > 0) {
+  if (listCount > 0) {
     var needFetch = raws.filter(function (r) {
-      return hotCount > 1 || !r.inline.length;
+      return listCount > 1 || !r.inline.length;
     });
     if (needFetch.length) {
       var fetched = await _mapBatched(needFetch, 8, function (r) {
-        return fetchHotComments(r.type, r.id, hotCount, cred);
+        return fetchHotComments(r.type, r.id, listCount, cred);
       });
       needFetch.forEach(function (r, i) {
-        if (fetched[i] && fetched[i].length) r.comments = fetched[i].slice(0, hotCount);
+        if (fetched[i] && fetched[i].length) r.comments = fetched[i].slice(0, listCount);
       });
     }
   }
 
   // 3) 输出条目
   var out = raws.map(function (r) {
-    var comments = hotCount > 0 ? r.comments || r.inline : [];
+    var comments = listCount > 0 ? r.comments || r.inline : [];
     var desc = comments
       .map(function (c) {
-        return _commentLine(c, true, 220);
+        return _commentLine(c, style === "native", 220);
       })
       .join("\n");
     var first = comments.length ? _clip(_commentLine(comments[0], false), 90) : "";
@@ -609,7 +612,11 @@ async function loadSuggestionItems(params = {}) {
       subtitle: first || r.cardSubtitle,
       description: desc || r.cardSubtitle,
     };
-    if (r.poster) card.posterPath = r.poster;
+    if (r.poster) {
+      card.posterPath = r.poster;
+      // 豆瓣图床对无 Referer 的请求回 418，宿主加载图片时带上豆瓣 Referer 才拿得到图
+      card.customHeaders = { Referer: "https://m.douban.com/", "User-Agent": DB_UA };
+    }
     if (r.rating) card.rating = r.rating;
     return card;
   });
