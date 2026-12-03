@@ -10263,6 +10263,7 @@ let aB = aD().scraperMap, aF = r9({
     "global.experimental.doubanHistory.customComment": rz().catch("自豪的使用 Forward"),
     "global.experimental.doubanHistory.skipTrailer": nk().catch(!0),
     "global.experimental.doubanHistory.markAt": ns(["5m", "half", "p95", "instant"]).catch("5m"),
+    "global.experimental.doubanHistory.fallbackSource": nk().catch(!1),
     "provider.renren.mode": ns([
         "default",
         "choice"
@@ -10279,7 +10280,8 @@ let aB = aD().scraperMap, aF = r9({
                     dbcl2: e["global.experimental.doubanHistory.dbcl2"],
                     customComment: e["global.experimental.doubanHistory.customComment"],
                     skipTrailer: e["global.experimental.doubanHistory.skipTrailer"],
-                    markAt: e["global.experimental.doubanHistory.markAt"]
+                    markAt: e["global.experimental.doubanHistory.markAt"],
+                    fallbackSource: e["global.experimental.doubanHistory.fallbackSource"]
                 }
             }
         },
@@ -11669,7 +11671,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.2.0",
+    version: "0.2.1",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11852,6 +11854,29 @@ WidgetMetadata = {
             enumOptions: [
                 {
                     title: "开启（推荐）",
+                    value: "true"
+                },
+                {
+                    title: "关闭",
+                    value: "false"
+                }
+            ]
+        },
+        {
+            title: "无弹幕时也标记（兜底源）",
+            name: "global.experimental.doubanHistory.fallbackSource",
+            description: "一个弹幕源都没匹配到时，多给一条「豆瓣标记（无弹幕）」的源，选中它就能按「标记时机」写豆瓣。默认关闭",
+            value: "false",
+            type: "enumeration",
+            belongTo: {
+                paramName: "global.experimental.doubanHistory.enabled",
+                value: [
+                    "true"
+                ]
+            },
+            enumOptions: [
+                {
+                    title: "开启",
                     value: "true"
                 },
                 {
@@ -12156,7 +12181,21 @@ WidgetMetadata = {
             let t = yield se.getEpisodeParams(e);
             m = yield a(t);
         }
-        let ccResult = !m.length && nk().catch(!0).parse(e.emptyAnimeTitle) ? {
+        // 兜底：一个弹幕源都没匹配到、但豆瓣条目确定时，返回一个“伪源”，
+        // 让宿主继续按段来取弹幕（拿到空数组），这样才有 segmentTime 去判断标记时机。
+        let ccFbName = String((e && (e.episodeName || e.title)) || ""), ccFbRt = Number(e && e.runtime) || 0;
+        let ccFbTrailer = /先导|预告|花絮|特辑|专访|访谈|解说|彩蛋|片段|抢先|超前|试看|幕后|trailer|teaser|clip|promo/i.test(ccFbName) || ("movie" === i && ccFbRt > 0 && ccFbRt < 15) || /trailer|teaser|youtu\.be|youtube/i.test(String((e && e.link) || ""));
+        let ccFbCfg = r && r.global && r.global.experimental && r.global.experimental.doubanHistory;
+        let ccFallback = !!(!m.length && ccFbCfg && ccFbCfg.enabled && "true" === String(ccFbCfg.fallbackSource) && 1 === f.length && !ccFbTrailer);
+        if (ccFallback) ccDiag("无弹幕源 → 返回兜底标记源 " + i + "/" + f[0]);
+        let ccResult = ccFallback ? {
+            animes: [
+                {
+                    animeId: "mark:" + i + ":" + f[0],
+                    animeTitle: "豆瓣标记（无弹幕）"
+                }
+            ]
+        } : !m.length && nk().catch(!0).parse(e.emptyAnimeTitle) ? {
             animes: [
                 {
                     animeId: nU,
@@ -12168,6 +12207,19 @@ WidgetMetadata = {
     })(), getDetail = (e)=>sm(function*() {
         se.setGlobalParams(e);
         let { animeId: t, type: r, episode: n, episodeName: i, airDate: o } = e;
+        // 兜底标记源：给宿主一个可选项，选中后按段取弹幕即返回空，但能拿到 segmentTime
+        if ("string" == typeof t && 0 === t.indexOf("mark:")) {
+            let ccM = t.split(":");
+            return [
+                {
+                    episodeId: t,
+                    episodeTitle: "豆瓣标记（无弹幕）",
+                    episodeNumber: 1,
+                    provider: "mark",
+                    episodeType: ccM[1] || r
+                }
+            ];
+        }
         return t && t !== nU ? se.getDetailWithAnimeId(t.toString(), r, n, sg({}, i ? {
             episodeName: i.toString()
         } : {}, o ? {
