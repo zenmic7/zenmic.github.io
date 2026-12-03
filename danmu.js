@@ -11508,6 +11508,10 @@ var __ccDiagLog = [];
 function ccDiag(msg) {
     if (__ccDiagLog.length < 12) __ccDiagLog.push(String(msg));
 }
+// 判定“算看过”的门槛：需要真播到这么多秒（弹幕切片请求带 segmentTime，单位秒）
+function ccMarkAfter() {
+    return 300;
+}
 function ccDiagEnabled(e) {
     return "true" === ccParam(e, "global.debug");
 }
@@ -11663,7 +11667,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.1.3",
+    version: "0.1.4",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11801,9 +11805,9 @@ WidgetMetadata = {
             ]
         },
         {
-            title: "只在正片时标记（跳过预告/花絮）",
+            title: "只在正片时标记（看过 5 分钟才写）",
             name: "global.experimental.doubanHistory.skipTrailer",
-            description: "开启后播放预告片/花絮/特辑时不写豆瓣状态；关闭则任何播放都会标记",
+            description: "开启后：真正播到第 5 分钟才写豆瓣状态，播预告/花絮不写；关闭：进入播放就立即标记（旧行为）",
             value: "true",
             type: "enumeration",
             belongTo: {
@@ -12076,19 +12080,29 @@ WidgetMetadata = {
                     dbcl2: ccDbcl2
                 } : {});
                 if (dhCfg.dbcl2) {
-                    let dh = new nD(dhCfg);
-                    // 播预告/花絮不该算“看过/在看”：宿主只要调弹幕入口就会进来，这里按片名/时长/链接判断
+                    // 关键：宿主播预告/花絮时也会走弹幕入口，所以这里不直接写状态，
+                    // 只记“待确认”，真正确认在 getComments 收到 segmentTime ≥ 300s（看过 5 分钟）时做。
                     let ccTrailName = String((e && (e.episodeName || e.title)) || "");
                     let ccRt = Number(e && e.runtime) || 0;
                     let ccIsTrailer = /先导|预告|花絮|特辑|专访|访谈|解说|彩蛋|片段|抢先|超前|试看|幕后|trailer|teaser|clip|promo/i.test(ccTrailName) || ("movie" === i && ccRt > 0 && ccRt < 15) || /trailer|teaser|youtu\.be|youtube/i.test(String((e && e.link) || ""));
-                    let ccSkipTrailer = true !== (dhCfg.skipTrailer === false);
-                    if (1 === f.length) {
-                        if (ccIsTrailer && ccSkipTrailer) ccDiag("跳过标记:疑似预告 " + (ccRt ? "rt=" + ccRt + " " : "") + ccTrailName.slice(0, 12));
-                        else {
-                            ccDiag("标记 " + (("tv" === i) ? "在看" : "看过") + (ccRt ? " rt=" + ccRt : "") + (ccTrailName ? " " + ccTrailName.slice(0, 12) : ""));
+                    if (1 === f.length && !ccIsTrailer) {
+                        if (dhCfg.skipTrailer === false) {
+                            let dh = new nD(dhCfg);
+                            ccDiag("标记 " + ("tv" === i ? "在看" : "看过") + "（立即，已关闭正片确认）");
                             yield dh.setStatus(i, f[0], "tv" === i ? "doing" : "done");
+                        } else {
+                            yield nE.set("dh:pending", JSON.stringify({
+                                type: i,
+                                id: f[0],
+                                name: ccTrailName.slice(0, 24),
+                                ts: Date.now()
+                            }), {
+                                ttl: 21600000
+                            });
+                            ccDiag("待确认 " + i + "/" + f[0] + "，播满 " + ccMarkAfter() + " 秒后标记");
                         }
-                    } else ccDiag("跳过:豆瓣条目=" + f.length);
+                    } else if (ccIsTrailer) ccDiag("不挂牌:疑似预告 " + (ccRt ? "rt=" + ccRt + " " : "") + ccTrailName.slice(0, 12));
+                    else ccDiag("跳过:豆瓣条目=" + f.length);
                 } else {
                     ccDiag("无dbcl2");
                     console.warn("[豆瓣] 手工与 CookieCloud 都没有 dbcl2，跳过标记");
@@ -12128,6 +12142,39 @@ WidgetMetadata = {
         let { animeId: t, commentId: r, segmentTime: n } = e, i = null != r ? r : t;
         if (i === nU) return null;
         let o = yield se.getDanmuWithSegmentTimeByVideoId(i.toString(), n);
+        // 只有真播到门槛秒数（不是点开预告）才把“待确认”的条目写回豆瓣
+        try {
+            let ccCfg = se.setGlobalParams(e), dhG = ccCfg && ccCfg.global && ccCfg.global.experimental && ccCfg.global.experimental.doubanHistory;
+            let ccSeg = Number(n) || 0;
+            if (dhG && dhG.enabled && dhG.skipTrailer !== false && ccSeg >= ccMarkAfter()) {
+                let ccPend = yield nE.get("dh:pending");
+                if (ccPend) {
+                    let ccP = JSON.parse(ccPend), ccDoneKey = "dh:done:" + ccP.type + ":" + ccP.id, ccDone = yield nE.get(ccDoneKey);
+                    if (!ccDone) {
+                        let ccDbcl2 = "";
+                        try {
+                            ccDbcl2 = yield ccResolveDbcl2(e, console);
+                        } catch (ccE) {
+                            ccDbcl2 = "";
+                        }
+                        let ccFinal = dhG.dbcl2 || ccDbcl2;
+                        if (ccFinal) {
+                            let ccD = new nD(Object.assign({}, dhG, {
+                                dbcl2: ccFinal
+                            }));
+                            ccDiag("确认播放 " + Math.round(ccSeg) + "s → 标记 " + ccP.type + "/" + ccP.id);
+                            yield ccD.setStatus(ccP.type, ccP.id, "tv" === ccP.type ? "doing" : "done");
+                            yield nE.set(ccDoneKey, "1", {
+                                ttl: 604800000
+                            });
+                            yield nE.remove("dh:pending");
+                        }
+                    }
+                }
+            }
+        } catch (ccErr) {
+            console.log("[豆瓣] 播放确认标记失败", ccErr);
+        }
         return {
             comments: o,
             count: o.length
