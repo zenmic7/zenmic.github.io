@@ -10261,6 +10261,7 @@ let aB = aD().scraperMap, aF = r9({
     "global.experimental.doubanHistory.enabled": nk().catch(!1),
     "global.experimental.doubanHistory.dbcl2": rz().catch(""),
     "global.experimental.doubanHistory.customComment": rz().catch("自豪的使用 Forward"),
+    "global.experimental.doubanHistory.skipTrailer": nk().catch(!0),
     "provider.renren.mode": ns([
         "default",
         "choice"
@@ -10275,7 +10276,8 @@ let aB = aD().scraperMap, aF = r9({
                 doubanHistory: {
                     enabled: e["global.experimental.doubanHistory.enabled"],
                     dbcl2: e["global.experimental.doubanHistory.dbcl2"],
-                    customComment: e["global.experimental.doubanHistory.customComment"]
+                    customComment: e["global.experimental.doubanHistory.customComment"],
+                    skipTrailer: e["global.experimental.doubanHistory.skipTrailer"]
                 }
             }
         },
@@ -11661,7 +11663,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.1.2",
+    version: "0.1.3",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11795,6 +11797,29 @@ WidgetMetadata = {
                 {
                     title: "开启",
                     value: "true"
+                }
+            ]
+        },
+        {
+            title: "只在正片时标记（跳过预告/花絮）",
+            name: "global.experimental.doubanHistory.skipTrailer",
+            description: "开启后播放预告片/花絮/特辑时不写豆瓣状态；关闭则任何播放都会标记",
+            value: "true",
+            type: "enumeration",
+            belongTo: {
+                paramName: "global.experimental.doubanHistory.enabled",
+                value: [
+                    "true"
+                ]
+            },
+            enumOptions: [
+                {
+                    title: "开启（推荐）",
+                    value: "true"
+                },
+                {
+                    title: "关闭",
+                    value: "false"
                 }
             ]
         },
@@ -12052,8 +12077,18 @@ WidgetMetadata = {
                 } : {});
                 if (dhCfg.dbcl2) {
                     let dh = new nD(dhCfg);
-                    if (1 === f.length) yield dh.setStatus(i, f[0], "tv" === i ? "doing" : "done");
-                    else ccDiag("跳过:豆瓣条目=" + f.length);
+                    // 播预告/花絮不该算“看过/在看”：宿主只要调弹幕入口就会进来，这里按片名/时长/链接判断
+                    let ccTrailName = String((e && (e.episodeName || e.title)) || "");
+                    let ccRt = Number(e && e.runtime) || 0;
+                    let ccIsTrailer = /先导|预告|花絮|特辑|专访|访谈|解说|彩蛋|片段|抢先|超前|试看|幕后|trailer|teaser|clip|promo/i.test(ccTrailName) || ("movie" === i && ccRt > 0 && ccRt < 15) || /trailer|teaser|youtu\.be|youtube/i.test(String((e && e.link) || ""));
+                    let ccSkipTrailer = true !== (dhCfg.skipTrailer === false);
+                    if (1 === f.length) {
+                        if (ccIsTrailer && ccSkipTrailer) ccDiag("跳过标记:疑似预告 " + (ccRt ? "rt=" + ccRt + " " : "") + ccTrailName.slice(0, 12));
+                        else {
+                            ccDiag("标记 " + (("tv" === i) ? "在看" : "看过") + (ccRt ? " rt=" + ccRt : "") + (ccTrailName ? " " + ccTrailName.slice(0, 12) : ""));
+                            yield dh.setStatus(i, f[0], "tv" === i ? "doing" : "done");
+                        }
+                    } else ccDiag("跳过:豆瓣条目=" + f.length);
                 } else {
                     ccDiag("无dbcl2");
                     console.warn("[豆瓣] 手工与 CookieCloud 都没有 dbcl2，跳过标记");
