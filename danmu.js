@@ -10263,7 +10263,7 @@ let aB = aD().scraperMap, aF = r9({
     "global.experimental.doubanHistory.customComment": rz().catch("自豪的使用 Forward"),
     "global.experimental.doubanHistory.skipTrailer": nk().catch(!0),
     "global.experimental.doubanHistory.markAt": ns(["5m", "half", "p95", "instant"]).catch("5m"),
-    "global.experimental.doubanHistory.fallbackSource": nk().catch(!1),
+    "global.experimental.doubanHistory.fallbackSource": nk().catch(!0),
     "provider.renren.mode": ns([
         "default",
         "choice"
@@ -11514,7 +11514,7 @@ function ccDiag(msg) {
 }
 // 「标记时机」：播放位置到哪算“看过/在看”
 function ccMarkLabel(mode) {
-    return "half" === mode ? "播放过半" : "p95" === mode ? "播放到 95%" : "instant" === mode ? "一播就标" : "播放 5 分钟";
+    return "half" === mode ? "播放过半" : "p95" === mode ? "播放到 95%" : "播放 5 分钟";
 }
 function ccDiagEnabled(e) {
     return "true" === ccParam(e, "global.debug");
@@ -11671,7 +11671,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.2.1",
+    version: "0.2.2",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11832,41 +11832,14 @@ WidgetMetadata = {
                 {
                     title: "播放到 95%",
                     value: "p95"
-                },
-                {
-                    title: "一播就标（旧行为）",
-                    value: "instant"
-                }
-            ]
-        },
-        {
-            title: "拦截预告/花絮",
-            name: "global.experimental.doubanHistory.skipTrailer",
-            description: "开启后片名/时长像预告的播放不进入标记队列；关闭则连预告/花絮也按「标记时机」处理",
-            value: "true",
-            type: "enumeration",
-            belongTo: {
-                paramName: "global.experimental.doubanHistory.enabled",
-                value: [
-                    "true"
-                ]
-            },
-            enumOptions: [
-                {
-                    title: "开启（推荐）",
-                    value: "true"
-                },
-                {
-                    title: "关闭",
-                    value: "false"
                 }
             ]
         },
         {
             title: "无弹幕时也标记（兜底源）",
             name: "global.experimental.doubanHistory.fallbackSource",
-            description: "一个弹幕源都没匹配到时，多给一条「豆瓣标记（无弹幕）」的源，选中它就能按「标记时机」写豆瓣。默认关闭",
-            value: "false",
+            description: "一个弹幕源都没匹配到时，自动提供「豆瓣标记（无弹幕）」作为默认源，选中播放即可按「标记时机」写豆瓣",
+            value: "true",
             type: "enumeration",
             belongTo: {
                 paramName: "global.experimental.doubanHistory.enabled",
@@ -12143,25 +12116,18 @@ WidgetMetadata = {
                     let ccTrailName = String((e && (e.episodeName || e.title)) || "");
                     let ccRt = Number(e && e.runtime) || 0;
                     let ccIsTrailer = /先导|预告|花絮|特辑|专访|访谈|解说|彩蛋|片段|抢先|超前|试看|幕后|trailer|teaser|clip|promo/i.test(ccTrailName) || ("movie" === i && ccRt > 0 && ccRt < 15) || /trailer|teaser|youtu\.be|youtube/i.test(String((e && e.link) || ""));
-                    let ccInstant = "instant" === String(dhCfg.markAt || "");
-                    if (1 === f.length && (!ccIsTrailer || dhCfg.skipTrailer === false)) {
-                        if (ccInstant) {
-                            let dh = new nD(dhCfg);
-                            ccDiag("标记 " + ("tv" === i ? "在看" : "看过") + "（立即）");
-                            yield dh.setStatus(i, f[0], "tv" === i ? "doing" : "done");
-                        } else {
-                            yield nE.set("dh:pending", JSON.stringify({
-                                type: i,
-                                id: f[0],
-                                name: ccTrailName.slice(0, 24),
-                                tmdbId: Number(e && e.tmdbId) || 0,
-                                runtime: ccRt,
-                                ts: Date.now()
-                            }), {
-                                ttl: 21600000
-                            });
-                            ccDiag("待确认 " + i + "/" + f[0] + "，播放到「" + ccMarkLabel(dhCfg.markAt) + "」后标记");
-                        }
+                    if (1 === f.length && !ccIsTrailer) {
+                        yield nE.set("dh:pending", JSON.stringify({
+                            type: i,
+                            id: f[0],
+                            name: ccTrailName.slice(0, 24),
+                            tmdbId: Number(e && e.tmdbId) || 0,
+                            runtime: ccRt,
+                            ts: Date.now()
+                        }), {
+                            ttl: 21600000
+                        });
+                        ccDiag("待确认 " + i + "/" + f[0] + "，播放到「" + ccMarkLabel(dhCfg.markAt) + "」后标记");
                     } else if (ccIsTrailer) ccDiag("不挂牌:疑似预告 " + (ccRt ? "rt=" + ccRt + " " : "") + ccTrailName.slice(0, 12));
                     else ccDiag("跳过:豆瓣条目=" + f.length);
                 } else {
@@ -12234,7 +12200,8 @@ WidgetMetadata = {
         try {
             let ccCfg = se.setGlobalParams(e), dhG = ccCfg && ccCfg.global && ccCfg.global.experimental && ccCfg.global.experimental.doubanHistory;
             let ccSeg = Number(n) || 0, ccMode = String((dhG && dhG.markAt) || "5m");
-            let ccPend = dhG && dhG.enabled && ccSeg > 0 && "instant" !== ccMode ? yield nE.get("dh:pending") : null;
+            if ("instant" === ccMode) ccMode = "5m";
+            let ccPend = dhG && dhG.enabled && ccSeg > 0 ? yield nE.get("dh:pending") : null;
             if (ccPend) {
                 let ccP = JSON.parse(ccPend);
                 // 片长（秒）：先宿主 runtime（分钟），再 TMDB（缓存 30 天）
