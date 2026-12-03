@@ -10262,6 +10262,7 @@ let aB = aD().scraperMap, aF = r9({
     "global.experimental.doubanHistory.dbcl2": rz().catch(""),
     "global.experimental.doubanHistory.customComment": rz().catch("自豪的使用 Forward"),
     "global.experimental.doubanHistory.skipTrailer": nk().catch(!0),
+    "global.experimental.doubanHistory.markAt": ns(["5m", "half", "p95", "instant"]).catch("5m"),
     "provider.renren.mode": ns([
         "default",
         "choice"
@@ -10277,7 +10278,8 @@ let aB = aD().scraperMap, aF = r9({
                     enabled: e["global.experimental.doubanHistory.enabled"],
                     dbcl2: e["global.experimental.doubanHistory.dbcl2"],
                     customComment: e["global.experimental.doubanHistory.customComment"],
-                    skipTrailer: e["global.experimental.doubanHistory.skipTrailer"]
+                    skipTrailer: e["global.experimental.doubanHistory.skipTrailer"],
+                    markAt: e["global.experimental.doubanHistory.markAt"]
                 }
             }
         },
@@ -11508,9 +11510,9 @@ var __ccDiagLog = [];
 function ccDiag(msg) {
     if (__ccDiagLog.length < 12) __ccDiagLog.push(String(msg));
 }
-// 判定“算看过”的门槛：需要真播到这么多秒（弹幕切片请求带 segmentTime，单位秒）
-function ccMarkAfter() {
-    return 300;
+// 「标记时机」：播放位置到哪算“看过/在看”
+function ccMarkLabel(mode) {
+    return "half" === mode ? "播放过半" : "p95" === mode ? "播放到 95%" : "instant" === mode ? "一播就标" : "播放 5 分钟";
 }
 function ccDiagEnabled(e) {
     return "true" === ccParam(e, "global.debug");
@@ -11667,7 +11669,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.1.4",
+    version: "0.2.0",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11805,9 +11807,40 @@ WidgetMetadata = {
             ]
         },
         {
-            title: "只在正片时标记（看过 5 分钟才写）",
+            title: "标记时机",
+            name: "global.experimental.doubanHistory.markAt",
+            description: "播放到哪个位置才写豆瓣。过半/95% 需要片长（优先用宿主给的 runtime，没有就用 TMDB 查）",
+            value: "5m",
+            type: "enumeration",
+            belongTo: {
+                paramName: "global.experimental.doubanHistory.enabled",
+                value: [
+                    "true"
+                ]
+            },
+            enumOptions: [
+                {
+                    title: "播放 5 分钟",
+                    value: "5m"
+                },
+                {
+                    title: "播放过半",
+                    value: "half"
+                },
+                {
+                    title: "播放到 95%",
+                    value: "p95"
+                },
+                {
+                    title: "一播就标（旧行为）",
+                    value: "instant"
+                }
+            ]
+        },
+        {
+            title: "拦截预告/花絮",
             name: "global.experimental.doubanHistory.skipTrailer",
-            description: "开启后：真正播到第 5 分钟才写豆瓣状态，播预告/花絮不写；关闭：进入播放就立即标记（旧行为）",
+            description: "开启后片名/时长像预告的播放不进入标记队列；关闭则连预告/花絮也按「标记时机」处理",
             value: "true",
             type: "enumeration",
             belongTo: {
@@ -12080,26 +12113,29 @@ WidgetMetadata = {
                     dbcl2: ccDbcl2
                 } : {});
                 if (dhCfg.dbcl2) {
-                    // 关键：宿主播预告/花絮时也会走弹幕入口，所以这里不直接写状态，
-                    // 只记“待确认”，真正确认在 getComments 收到 segmentTime ≥ 300s（看过 5 分钟）时做。
+                    // 宿主播预告/花絮时也会走弹幕入口，所以默认不在这里写状态，只记“待确认”，
+                    // 真正的写入在 getComments 收到 segmentTime 达到「标记时机」阈值时做。
                     let ccTrailName = String((e && (e.episodeName || e.title)) || "");
                     let ccRt = Number(e && e.runtime) || 0;
                     let ccIsTrailer = /先导|预告|花絮|特辑|专访|访谈|解说|彩蛋|片段|抢先|超前|试看|幕后|trailer|teaser|clip|promo/i.test(ccTrailName) || ("movie" === i && ccRt > 0 && ccRt < 15) || /trailer|teaser|youtu\.be|youtube/i.test(String((e && e.link) || ""));
-                    if (1 === f.length && !ccIsTrailer) {
-                        if (dhCfg.skipTrailer === false) {
+                    let ccInstant = "instant" === String(dhCfg.markAt || "");
+                    if (1 === f.length && (!ccIsTrailer || dhCfg.skipTrailer === false)) {
+                        if (ccInstant) {
                             let dh = new nD(dhCfg);
-                            ccDiag("标记 " + ("tv" === i ? "在看" : "看过") + "（立即，已关闭正片确认）");
+                            ccDiag("标记 " + ("tv" === i ? "在看" : "看过") + "（立即）");
                             yield dh.setStatus(i, f[0], "tv" === i ? "doing" : "done");
                         } else {
                             yield nE.set("dh:pending", JSON.stringify({
                                 type: i,
                                 id: f[0],
                                 name: ccTrailName.slice(0, 24),
+                                tmdbId: Number(e && e.tmdbId) || 0,
+                                runtime: ccRt,
                                 ts: Date.now()
                             }), {
                                 ttl: 21600000
                             });
-                            ccDiag("待确认 " + i + "/" + f[0] + "，播满 " + ccMarkAfter() + " 秒后标记");
+                            ccDiag("待确认 " + i + "/" + f[0] + "，播放到「" + ccMarkLabel(dhCfg.markAt) + "」后标记");
                         }
                     } else if (ccIsTrailer) ccDiag("不挂牌:疑似预告 " + (ccRt ? "rt=" + ccRt + " " : "") + ccTrailName.slice(0, 12));
                     else ccDiag("跳过:豆瓣条目=" + f.length);
@@ -12142,14 +12178,43 @@ WidgetMetadata = {
         let { animeId: t, commentId: r, segmentTime: n } = e, i = null != r ? r : t;
         if (i === nU) return null;
         let o = yield se.getDanmuWithSegmentTimeByVideoId(i.toString(), n);
-        // 只有真播到门槛秒数（不是点开预告）才把“待确认”的条目写回豆瓣
+        // 播放位置到「标记时机」才把“待确认”的条目写回豆瓣（位置来自弹幕切片请求的 segmentTime，单位秒）
         try {
             let ccCfg = se.setGlobalParams(e), dhG = ccCfg && ccCfg.global && ccCfg.global.experimental && ccCfg.global.experimental.doubanHistory;
-            let ccSeg = Number(n) || 0;
-            if (dhG && dhG.enabled && dhG.skipTrailer !== false && ccSeg >= ccMarkAfter()) {
-                let ccPend = yield nE.get("dh:pending");
-                if (ccPend) {
-                    let ccP = JSON.parse(ccPend), ccDoneKey = "dh:done:" + ccP.type + ":" + ccP.id, ccDone = yield nE.get(ccDoneKey);
+            let ccSeg = Number(n) || 0, ccMode = String((dhG && dhG.markAt) || "5m");
+            let ccPend = dhG && dhG.enabled && ccSeg > 0 && "instant" !== ccMode ? yield nE.get("dh:pending") : null;
+            if (ccPend) {
+                let ccP = JSON.parse(ccPend);
+                // 片长（秒）：先宿主 runtime（分钟），再 TMDB（缓存 30 天）
+                let ccDur = (Number(ccP.runtime) || Number(e && e.runtime) || 0) * 60;
+                let ccTmdb = Number(ccP.tmdbId) || Number(e && e.tmdbId) || 0;
+                let ccType = ccP.type || "movie";
+                if (ccDur <= 0 && ccTmdb && Widget.tmdb) {
+                    let ccKey = "dh:rt:" + ccType + ":" + ccTmdb;
+                    try {
+                        let ccCachedRt = yield nE.get(ccKey);
+                        if (ccCachedRt) ccDur = (Number(ccCachedRt) || 0) * 60;
+                        else {
+                            let ccMeta = yield Widget.tmdb.get("/" + ccType + "/" + ccTmdb, {
+                                params: {
+                                    language: "zh-CN"
+                                }
+                            }), ccMin = "tv" === ccType ? ccMeta && (ccMeta.episode_run_time && ccMeta.episode_run_time[0] || ccMeta.last_episode_to_air && ccMeta.last_episode_to_air.runtime) : ccMeta && ccMeta.runtime;
+                            ccMin = Number(ccMin) || 0;
+                            if (ccMin > 0) {
+                                ccDur = ccMin * 60;
+                                yield nE.set(ccKey, String(ccMin), {
+                                    ttl: 2592000000
+                                });
+                            }
+                        }
+                    } catch (ccRtErr) {
+                        ccDur = 0;
+                    }
+                }
+                let ccNeed = ("half" === ccMode || "p95" === ccMode) && ccDur > 0 ? Math.round(ccDur * ("half" === ccMode ? 0.5 : 0.95)) : 300;
+                if (ccSeg >= ccNeed) {
+                    let ccDoneKey = "dh:done:" + ccP.type + ":" + ccP.id, ccDone = yield nE.get(ccDoneKey);
                     if (!ccDone) {
                         let ccDbcl2 = "";
                         try {
@@ -12162,7 +12227,7 @@ WidgetMetadata = {
                             let ccD = new nD(Object.assign({}, dhG, {
                                 dbcl2: ccFinal
                             }));
-                            ccDiag("确认播放 " + Math.round(ccSeg) + "s → 标记 " + ccP.type + "/" + ccP.id);
+                            ccDiag("确认 " + Math.round(ccSeg) + "s/" + Math.round(ccNeed) + "s → 标记 " + ccP.type + "/" + ccP.id);
                             yield ccD.setStatus(ccP.type, ccP.id, "tv" === ccP.type ? "doing" : "done");
                             yield nE.set(ccDoneKey, "1", {
                                 ttl: 604800000
