@@ -12180,7 +12180,7 @@ WidgetMetadata = {
                 let ccDur = (Number(ccP.runtime) || Number(e && e.runtime) || 0) * 60;
                 let ccTmdb = Number(ccP.tmdbId) || Number(e && e.tmdbId) || 0;
                 let ccType = ccP.type || "movie";
-                if (ccDur <= 0 && ccTmdb && Widget.tmdb) {
+                if ("5m" !== ccMode && ccDur <= 0 && ccTmdb && Widget.tmdb) {
                     let ccKey = "dh:rt:" + ccType + ":" + ccTmdb;
                     try {
                         let ccCachedRt = yield nE.get(ccKey);
