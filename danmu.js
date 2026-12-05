@@ -11671,7 +11671,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.2.2",
+    version: "0.2.3",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11809,36 +11809,9 @@ WidgetMetadata = {
             ]
         },
         {
-            title: "标记时机",
-            name: "global.experimental.doubanHistory.markAt",
-            description: "播放到哪个位置才写豆瓣。过半/95% 需要片长（优先用宿主给的 runtime，没有就用 TMDB 查）",
-            value: "5m",
-            type: "enumeration",
-            belongTo: {
-                paramName: "global.experimental.doubanHistory.enabled",
-                value: [
-                    "true"
-                ]
-            },
-            enumOptions: [
-                {
-                    title: "播放 5 分钟",
-                    value: "5m"
-                },
-                {
-                    title: "播放过半",
-                    value: "half"
-                },
-                {
-                    title: "播放到 95%",
-                    value: "p95"
-                }
-            ]
-        },
-        {
             title: "无弹幕时也标记（兜底源）",
             name: "global.experimental.doubanHistory.fallbackSource",
-            description: "一个弹幕源都没匹配到时，自动提供「豆瓣标记（无弹幕）」作为默认源，选中播放即可按「标记时机」写豆瓣",
+            description: "一个弹幕源都没匹配到时，自动提供「豆瓣标记（无弹幕）」作为默认源，选中播放并播满 5 分钟后写豆瓣",
             value: "true",
             type: "enumeration",
             belongTo: {
@@ -12199,8 +12172,7 @@ WidgetMetadata = {
         // 播放位置到「标记时机」才把“待确认”的条目写回豆瓣（位置来自弹幕切片请求的 segmentTime，单位秒）
         try {
             let ccCfg = se.setGlobalParams(e), dhG = ccCfg && ccCfg.global && ccCfg.global.experimental && ccCfg.global.experimental.doubanHistory;
-            let ccSeg = Number(n) || 0, ccMode = String((dhG && dhG.markAt) || "5m");
-            if ("instant" === ccMode) ccMode = "5m";
+            let ccSeg = Number(n) || 0, ccMode = "5m"; // 标记时机固定 5 分钟（旧配置 half/p95/instant 一律按此）
             let ccPend = dhG && dhG.enabled && ccSeg > 0 ? yield nE.get("dh:pending") : null;
             if (ccPend) {
                 let ccP = JSON.parse(ccPend);
