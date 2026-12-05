@@ -11671,7 +11671,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.2.3",
+    version: "0.2.4",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11809,9 +11809,9 @@ WidgetMetadata = {
             ]
         },
         {
-            title: "无弹幕时也标记（兜底源）",
+            title: "兜底标记源排第一（默认无弹幕）",
             name: "global.experimental.doubanHistory.fallbackSource",
-            description: "一个弹幕源都没匹配到时，自动提供「豆瓣标记（无弹幕）」作为默认源，选中播放并播满 5 分钟后写豆瓣",
+            description: "始终提供「豆瓣标记（无弹幕）」并排在源列表第一位，播放默认选中它（默认就没有弹幕，想看弹幕手动切到真实源）；播满 5 分钟后写豆瓣",
             value: "true",
             type: "enumeration",
             belongTo: {
@@ -12125,15 +12125,16 @@ WidgetMetadata = {
         let ccFbName = String((e && (e.episodeName || e.title)) || ""), ccFbRt = Number(e && e.runtime) || 0;
         let ccFbTrailer = /先导|预告|花絮|特辑|专访|访谈|解说|彩蛋|片段|抢先|超前|试看|幕后|trailer|teaser|clip|promo/i.test(ccFbName) || ("movie" === i && ccFbRt > 0 && ccFbRt < 15) || /trailer|teaser|youtu\.be|youtube/i.test(String((e && e.link) || ""));
         let ccFbCfg = r && r.global && r.global.experimental && r.global.experimental.doubanHistory;
-        let ccFallback = !!(!m.length && ccFbCfg && ccFbCfg.enabled && "true" === String(ccFbCfg.fallbackSource) && 1 === f.length && !ccFbTrailer);
-        if (ccFallback) ccDiag("无弹幕源 → 返回兜底标记源 " + i + "/" + f[0]);
-        let ccResult = ccFallback ? {
-            animes: [
-                {
-                    animeId: "mark:" + i + ":" + f[0],
-                    animeTitle: "豆瓣标记（无弹幕）"
-                }
-            ]
+        // 兜底标记源固定排第一位：即使匹配到弹幕源也先选中它（播放默认无弹幕）。
+        // 想看弹幕就在源列表里手动切到真实源，标记仍按 segmentTime 走。
+        let ccMarkOk = !!(ccFbCfg && ccFbCfg.enabled && "true" === String(ccFbCfg.fallbackSource) && 1 === f.length && !ccFbTrailer);
+        let ccMarkAnime = ccMarkOk ? {
+            animeId: "mark:" + i + ":" + f[0],
+            animeTitle: "豆瓣标记（无弹幕）"
+        } : null;
+        if (ccMarkAnime) ccDiag("兜底标记源排第一 " + i + "/" + f[0] + (m.length ? "（另有 " + m.length + " 条弹幕源）" : "（无弹幕源）"));
+        let ccResult = ccMarkAnime ? {
+            animes: [ccMarkAnime].concat(m.length ? s(m).animes : [])
         } : !m.length && nk().catch(!0).parse(e.emptyAnimeTitle) ? {
             animes: [
                 {
