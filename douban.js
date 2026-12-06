@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.1.1",
+  version: "0.1.2",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -453,7 +453,22 @@ async function loadSuggestionItems(params = {}) {
     var id = String(it.id);
     if (seen[id]) return;
     seen[id] = 1;
-    out.push({ id: id, type: "douban" });
+    // 列表直接把卡片信息给宿主，避免宿主逐条回豆瓣拉 subject 详情
+    // （m.douban 的 /{type}/{id} 有 IP 频率限制 code 1309，一页 30+ 条必超，超了宿主只能渲染空白卡）
+    var entry = { id: id, type: "douban" };
+    if (it.title) entry.title = String(it.title);
+    var pic = (it.pic && (it.pic.large || it.pic.normal)) || "";
+    if (pic) entry.posterPath = String(pic);
+    if (it.card_subtitle) entry.subtitle = String(it.card_subtitle);
+    var rv = it.rating && it.rating.value;
+    if (rv !== undefined && rv !== null && rv !== "" && Number(rv) > 0) entry.rating = Number(rv);
+    var pd = it.playable_date || it.release_date || "";
+    if (pd) entry.releaseDate = String(pd).slice(0, 10);
+    entry.customHeaders = {
+      Referer: "https://m.douban.com/",
+      "User-Agent": DB_UA,
+    };
+    out.push(entry);
   });
   console.log("[豆瓣推荐] 返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
   return out;
