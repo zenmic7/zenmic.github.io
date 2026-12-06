@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐（Rex）",
   description: "Rex 专用：卡片数据由模块直接给出，详情交回豆瓣原生页；Forward 请用另一个入口",
   author: "Zen",
-  version: "0.1.0",
+  version: "0.1.1",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban-rex.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -476,6 +476,45 @@ async function loadSuggestionItems(params = {}) {
   return out;
 }
 
+
+// 片名归一化：去空白与标点，用于 TMDB 搜索结果比对
+function _normTitle(v) {
+  return String(v || "")
+    .toLowerCase()
+    .replace(/[\s·:：,，.。!！?？'"“”‘’()（）\[\]【】<>《》\-_\/\|#&+~]/g, "");
+}
+
+// 用豆瓣片名+年份在 TMDB 找同一个作品；命中才返回，避免绑错资源
+async function _tmdbMatch(kind, title, year) {
+  var mediaType = kind === "tv" ? "tv" : "movie";
+  var body = await Widget.tmdb.get("search/" + mediaType, {
+    params: { query: title, language: "zh-CN", include_adult: "false" },
+  });
+  var list = (body && body.results) || [];
+  var want = _normTitle(title);
+  if (!want) return null;
+  for (var i = 0; i < list.length; i++) {
+    var r = list[i];
+    if (!r || r.id === undefined || r.id === null) continue;
+    var names = [r.title, r.name, r.original_title, r.original_name];
+    var hit = false;
+    for (var j = 0; j < names.length; j++) {
+      var n = _normTitle(names[j]);
+      if (!n) continue;
+      if (n === want || (want.length >= 4 && (n.indexOf(want) >= 0 || want.indexOf(n) >= 0))) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) continue;
+    var date = String(r.release_date || r.first_air_date || "");
+    var y = Number(date.slice(0, 4)) || 0;
+    if (year && y && Math.abs(y - year) > 1) continue;
+    return r;
+  }
+  return null;
+}
+
 // 详情：把条目交回宿主的原生 douban 详情页；顺便带一份兜底信息（单条请求，不受批量限流影响）
 async function loadDetail(link) {
   var m = /^douban:(movie|tv):(\d+)$/.exec(String(link || "").trim());
@@ -521,6 +560,27 @@ async function loadDetail(link) {
       if (d.rating && Number(d.rating) > 0) out.rating = Number(d.rating);
       if (d.release) out.releaseDate = String(d.release).slice(0, 10);
       out.customHeaders = { Referer: "https://m.douban.com/", "User-Agent": DB_UA };
+      // 豆瓣原生详情页在 url 条目上绑不到播放资源，能匹配到 TMDB 就改开内置详情页
+      try {
+        var year = Number(String(d.release || "").slice(0, 4)) || Number(String(d.sub || "").slice(0, 4)) || 0;
+        var hit = await _tmdbMatch(kind, d.title || "", year);
+        if (hit) {
+          var mediaType = kind === "tv" ? "tv" : "movie";
+          var tmdbOut = {
+            id: hit.id,
+            type: "tmdb",
+            mediaType: mediaType,
+            title: d.title || hit.title || hit.name || "",
+          };
+          if (d.intro) tmdbOut.description = String(d.intro).replace(/©豆瓣\s*$/, "").trim();
+          tmdbOut.customHeaders = out.customHeaders;
+          console.log("[豆瓣推荐] 详情走 TMDB：" + hit.id + "（" + mediaType + "）");
+          return tmdbOut;
+        }
+        console.log("[豆瓣推荐] TMDB 未命中，退回豆瓣原生详情：" + kind + "/" + id);
+      } catch (e2) {
+        console.log("[豆瓣推荐] TMDB 匹配失败：" + (e2 && e2.message ? e2.message : e2));
+      }
     }
   } catch (e) {
     console.log("[豆瓣推荐] 详情兜底失败：" + (e && e.message ? e.message : e));
