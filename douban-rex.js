@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐（Rex）",
   description: "Rex 专用：卡片数据由模块直接给出，详情交回豆瓣原生页；Forward 请用另一个入口",
   author: "Zen",
-  version: "0.1.1",
+  version: "0.1.2",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban-rex.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -408,10 +408,37 @@ async function resolveDoubanCookie(params) {
   return null;
 }
 
+
+// ---- 简介：缓存 7 天，逐页批量补齐（每页 16 条，控制在豆瓣配额内）----
+function _cleanIntro(v) {
+  return String(v || "").replace(/©豆瓣\s*$/, "").trim();
+}
+async function _introOf(kind, id, headers) {
+  var key = "ii:" + kind + ":" + id;
+  try {
+    var hit = await Widget.storage.get(key);
+    if (hit !== undefined && hit !== null && hit !== "") return String(hit);
+  } catch (e) {}
+  try {
+    var res = await Widget.http.get("https://m.douban.com/rexxar/api/v2/" + kind + "/" + id, { headers: headers });
+    var body = res && res.data !== undefined ? res.data : res;
+    if (typeof body === "string") body = JSON.parse(body);
+    var intro = _cleanIntro(body && body.intro);
+    if (intro) {
+      try {
+        await Widget.storage.set(key, intro, { ttl: 604800 });
+      } catch (e2) {}
+    }
+    return intro;
+  } catch (e) {
+    return "";
+  }
+}
+
 async function loadSuggestionItems(params = {}) {
   var type = _p(params, "type") === "tv" ? "tv" : "movie";
   var page = Number(params.page) || 1;
-  var count = 40;
+  var count = 16;
   var start = (page - 1) * count;
 
   var cred = await resolveDoubanCookie(params);
@@ -472,6 +499,28 @@ async function loadSuggestionItems(params = {}) {
     };
     out.push(entry);
   });
+
+  // 补简介（首页信息卡读 item.description）：并发 4 条一组，失败的留空不影响列表
+  var introHeaders = {
+    Referer: "https://m.douban.com/movie",
+    "User-Agent": DB_UA,
+    "X-Requested-With": "XMLHttpRequest",
+  };
+  if (cred && cred.cookie) introHeaders.Cookie = cred.cookie;
+  for (var b = 0; b < out.length; b += 4) {
+    var chunk = out.slice(b, b + 4);
+    await Promise.all(
+      chunk.map(function (e) {
+        var mm = /^douban:(movie|tv):(\d+)$/.exec(e.link);
+        if (!mm) return null;
+        return _introOf(mm[1], mm[2], introHeaders).then(function (intro) {
+          if (intro) e.description = intro;
+        });
+      })
+    );
+  }
+  var withIntro = out.filter(function (e) { return e.description; }).length;
+  console.log("[豆瓣推荐] 简介补齐 " + withIntro + "/" + out.length);
   console.log("[豆瓣推荐] 返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
   return out;
 }
