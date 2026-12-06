@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.1.3",
+  version: "0.1.4",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -12,7 +12,7 @@ WidgetMetadata = {
       title: "豆瓣个性化推荐",
       requiresWebView: false,
       functionName: "loadSuggestionItems",
-      cacheDuration: 43200,
+      cacheDuration: 600,
       params: [
         {
           name: "type",
@@ -456,8 +456,7 @@ async function loadSuggestionItems(params = {}) {
     // 宿主对 type:"douban" 的条目只认 id，卡片信息一律自己回豆瓣抓；
     // 而 /{type}/{id} 有 IP 频率限制（code 1309），一页 30+ 条必超 → 成片空白卡。
     // 所以列表改用自有条目承载卡片数据，详情由 loadDetail 交回原生 douban 条目。
-    var link = "douban:" + it.type + ":" + id;
-    var entry = { id: link, type: "url", link: link };
+    var entry = { id: id, type: "douban" };
     if (it.title) entry.title = String(it.title);
     var pic = (it.pic && (it.pic.large || it.pic.normal)) || "";
     if (pic) entry.posterPath = String(pic);
