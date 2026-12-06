@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.1.2",
+  version: "0.1.3",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -453,9 +453,11 @@ async function loadSuggestionItems(params = {}) {
     var id = String(it.id);
     if (seen[id]) return;
     seen[id] = 1;
-    // 列表直接把卡片信息给宿主，避免宿主逐条回豆瓣拉 subject 详情
-    // （m.douban 的 /{type}/{id} 有 IP 频率限制 code 1309，一页 30+ 条必超，超了宿主只能渲染空白卡）
-    var entry = { id: id, type: "douban" };
+    // 宿主对 type:"douban" 的条目只认 id，卡片信息一律自己回豆瓣抓；
+    // 而 /{type}/{id} 有 IP 频率限制（code 1309），一页 30+ 条必超 → 成片空白卡。
+    // 所以列表改用自有条目承载卡片数据，详情由 loadDetail 交回原生 douban 条目。
+    var link = "douban:" + it.type + ":" + id;
+    var entry = { id: link, type: "url", link: link };
     if (it.title) entry.title = String(it.title);
     var pic = (it.pic && (it.pic.large || it.pic.normal)) || "";
     if (pic) entry.posterPath = String(pic);
@@ -471,5 +473,57 @@ async function loadSuggestionItems(params = {}) {
     out.push(entry);
   });
   console.log("[豆瓣推荐] 返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
+  return out;
+}
+
+// 详情：把条目交回宿主的原生 douban 详情页；顺便带一份兜底信息（单条请求，不受批量限流影响）
+async function loadDetail(link) {
+  var m = /^douban:(movie|tv):(\d+)$/.exec(String(link || "").trim());
+  if (!m) throw new Error("无法识别的豆瓣条目：" + link);
+  var kind = m[1], id = m[2];
+  var out = { id: id, type: "douban" };
+  try {
+    var key = "dd:" + kind + ":" + id;
+    var cached = await _cacheGet(key);
+    var d = null;
+    if (cached) {
+      try {
+        d = JSON.parse(cached);
+      } catch (e) {}
+    }
+    if (!d) {
+      var res = await Widget.http.get("https://m.douban.com/rexxar/api/v2/" + kind + "/" + id, {
+        headers: {
+          Referer: "https://m.douban.com/movie",
+          "User-Agent": DB_UA,
+          "X-Requested-With": "XMLHttpRequest",
+        },
+      });
+      var body = res && res.data !== undefined ? res.data : res;
+      if (typeof body === "string") body = JSON.parse(body);
+      if (body && body.title) {
+        d = {
+          title: body.title,
+          pic: body.cover_url || (body.pic && body.pic.large) || "",
+          intro: body.intro || "",
+          rating: body.rating && body.rating.value,
+          release: body.release_date || "",
+          sub: body.card_subtitle || "",
+        };
+        await _cacheSet(key, JSON.stringify(d), 604800);
+      }
+    }
+    if (d) {
+      if (d.title) out.title = String(d.title);
+      if (d.pic) out.posterPath = String(d.pic);
+      if (d.sub) out.subtitle = String(d.sub);
+      if (d.intro) out.description = String(d.intro).replace(/©豆瓣\s*$/, "").trim();
+      if (d.rating && Number(d.rating) > 0) out.rating = Number(d.rating);
+      if (d.release) out.releaseDate = String(d.release).slice(0, 10);
+      out.customHeaders = { Referer: "https://m.douban.com/", "User-Agent": DB_UA };
+    }
+  } catch (e) {
+    console.log("[豆瓣推荐] 详情兜底失败：" + (e && e.message ? e.message : e));
+  }
   return out;
 }
