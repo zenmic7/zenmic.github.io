@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐（Rex）",
   description: "Rex 专用：卡片数据由模块直接给出，详情交回豆瓣原生页；Forward 请用另一个入口",
   author: "Zen",
-  version: "0.1.2",
+  version: "0.1.4",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban-rex.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -409,6 +409,104 @@ async function resolveDoubanCookie(params) {
 }
 
 
+
+function _yearOf(e) {
+  var m = /(\d{4})-\d{2}-\d{2}/.exec(String(e.releaseDate || ""));
+  if (m) return Number(m[1]);
+  var m2 = /^(\d{4})/.exec(String(e.subtitle || ""));
+  return m2 ? Number(m2[1]) : 0;
+}
+
+// 豆瓣条目详情（简介/原名/别名），缓存 7 天
+async function _subjectOf(kind, id, headers) {
+  var key = "dd:" + kind + ":" + id;
+  var cached = await _cacheGet(key);
+  if (cached) {
+    try {
+      return JSON.parse(cached);
+    } catch (e) {}
+  }
+  try {
+    var res = await Widget.http.get("https://m.douban.com/rexxar/api/v2/" + kind + "/" + id, { headers: headers });
+    var body = res && res.data !== undefined ? res.data : res;
+    if (typeof body === "string") body = JSON.parse(body);
+    if (!body || !body.title) return null;
+    var d = {
+      title: body.title,
+      original_title: body.original_title || "",
+      aka: body.aka && body.aka.length ? body.aka.slice(0, 3) : [],
+      intro: String(body.intro || "").replace(/©豆瓣\s*$/, "").trim(),
+      pic: body.cover_url || (body.pic && body.pic.large) || "",
+      rating: body.rating && body.rating.value,
+      release: body.release_date || (body.pubdate && body.pubdate[0]) || "",
+      sub: body.card_subtitle || "",
+    };
+    await _cacheSet(key, JSON.stringify(d), 604800);
+    return d;
+  } catch (e) {
+    return null;
+  }
+}
+
+// 把一条 url 条目尽量换成宿主原生的 tmdb 条目：先中文名，再豆瓣原名/别名
+async function _resolveEntry(e, headers) {
+  var mm = /^douban:(movie|tv):(\d+)$/.exec(e.link);
+  if (!mm) return;
+  var kind = mm[1], did = mm[2], year = _yearOf(e);
+  var key = "tm:" + kind + ":" + did;
+  var cached = await _cacheGet(key);
+  var state = null;
+  if (cached === "0") state = "none";
+  else if (cached) {
+    try {
+      state = JSON.parse(cached);
+    } catch (e1) {}
+  }
+
+  if (state === null) {
+    var hit = null;
+    try {
+      hit = await _tmdbMatch(kind, e.title || "", year);
+    } catch (e2) {}
+    var d = null;
+    if (!hit) {
+      d = await _subjectOf(kind, did, headers);
+      if (d) {
+        if (d.intro) e.description = d.intro;
+        var names = [d.original_title].concat(d.aka || []);
+        for (var i = 0; i < names.length && !hit; i++) {
+          var q = String(names[i] || "").replace(/[（(].*$/, "").trim();
+          if (!q) continue;
+          try {
+            hit = await _tmdbMatch(kind, q, year);
+          } catch (e3) {}
+        }
+      }
+    }
+    state = hit ? { id: hit.id, mediaType: kind === "tv" ? "tv" : "movie" } : "none";
+    await _cacheSet(key, state === "none" ? "0" : JSON.stringify(state), 604800);
+  }
+
+  if (state && state !== "none") {
+    e.id = state.id;
+    e.type = "tmdb";
+    e.mediaType = state.mediaType;
+    delete e.link;
+    delete e.title;
+    delete e.posterPath;
+    delete e.subtitle;
+    delete e.rating;
+    delete e.releaseDate;
+    delete e.customHeaders;
+    delete e.description;
+    return;
+  }
+  if (!e.description) {
+    var d2 = await _subjectOf(kind, did, headers);
+    if (d2 && d2.intro) e.description = d2.intro;
+  }
+}
+
 // ---- 简介：缓存 7 天，逐页批量补齐（每页 16 条，控制在豆瓣配额内）----
 function _cleanIntro(v) {
   return String(v || "").replace(/©豆瓣\s*$/, "").trim();
@@ -507,20 +605,17 @@ async function loadSuggestionItems(params = {}) {
     "X-Requested-With": "XMLHttpRequest",
   };
   if (cred && cred.cookie) introHeaders.Cookie = cred.cookie;
-  for (var b = 0; b < out.length; b += 4) {
-    var chunk = out.slice(b, b + 4);
+  for (var b = 0; b < out.length; b += 6) {
+    var chunk = out.slice(b, b + 6);
     await Promise.all(
       chunk.map(function (e) {
-        var mm = /^douban:(movie|tv):(\d+)$/.exec(e.link);
-        if (!mm) return null;
-        return _introOf(mm[1], mm[2], introHeaders).then(function (intro) {
-          if (intro) e.description = intro;
-        });
+        return _resolveEntry(e, introHeaders).catch(function () {});
       })
     );
   }
+  var matched = out.filter(function (e) { return e.type === "tmdb"; }).length;
   var withIntro = out.filter(function (e) { return e.description; }).length;
-  console.log("[豆瓣推荐] 简介补齐 " + withIntro + "/" + out.length);
+  console.log("[豆瓣推荐] TMDB 命中 " + matched + "/" + out.length + "，豆瓣简介补齐 " + withIntro);
   console.log("[豆瓣推荐] 返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
   return out;
 }
