@@ -1,15 +1,15 @@
 // 豆瓣个性化推荐（CookieCloud 自动提供登录态）
 WidgetMetadata = {
-  id: "zen.douban.recommend.rex",
-  title: "豆瓣个性化推荐（Rex）",
-  description: "Rex 专用：卡片数据由模块直接给出，详情交回豆瓣原生页；Forward 请用另一个入口",
+  id: "zen.douban.recommend.new",
+  title: "豆瓣个性化推荐（新版）",
+  description: "原始返回（只给 id，卡片由宿主补全）；每页 12 条，避免宿主逐条抓豆瓣触发限流出现空白卡",
   author: "Zen",
-  version: "0.1.4",
-  site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban-rex.js",
+  version: "0.2.0",
+  site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
     {
-      title: "豆瓣个性化推荐（Rex）",
+      title: "豆瓣个性化推荐（新版）",
       requiresWebView: false,
       functionName: "loadSuggestionItems",
       cacheDuration: 300,
@@ -408,135 +408,10 @@ async function resolveDoubanCookie(params) {
   return null;
 }
 
-
-
-function _yearOf(e) {
-  var m = /(\d{4})-\d{2}-\d{2}/.exec(String(e.releaseDate || ""));
-  if (m) return Number(m[1]);
-  var m2 = /^(\d{4})/.exec(String(e.subtitle || ""));
-  return m2 ? Number(m2[1]) : 0;
-}
-
-// 豆瓣条目详情（简介/原名/别名），缓存 7 天
-async function _subjectOf(kind, id, headers) {
-  var key = "dd:" + kind + ":" + id;
-  var cached = await _cacheGet(key);
-  if (cached) {
-    try {
-      return JSON.parse(cached);
-    } catch (e) {}
-  }
-  try {
-    var res = await Widget.http.get("https://m.douban.com/rexxar/api/v2/" + kind + "/" + id, { headers: headers });
-    var body = res && res.data !== undefined ? res.data : res;
-    if (typeof body === "string") body = JSON.parse(body);
-    if (!body || !body.title) return null;
-    var d = {
-      title: body.title,
-      original_title: body.original_title || "",
-      aka: body.aka && body.aka.length ? body.aka.slice(0, 3) : [],
-      intro: String(body.intro || "").replace(/©豆瓣\s*$/, "").trim(),
-      pic: body.cover_url || (body.pic && body.pic.large) || "",
-      rating: body.rating && body.rating.value,
-      release: body.release_date || (body.pubdate && body.pubdate[0]) || "",
-      sub: body.card_subtitle || "",
-    };
-    await _cacheSet(key, JSON.stringify(d), 604800);
-    return d;
-  } catch (e) {
-    return null;
-  }
-}
-
-// 把一条 url 条目尽量换成宿主原生的 tmdb 条目：先中文名，再豆瓣原名/别名
-async function _resolveEntry(e, headers) {
-  var mm = /^douban:(movie|tv):(\d+)$/.exec(e.link);
-  if (!mm) return;
-  var kind = mm[1], did = mm[2], year = _yearOf(e);
-  var key = "tm:" + kind + ":" + did;
-  var cached = await _cacheGet(key);
-  var state = null;
-  if (cached === "0") state = "none";
-  else if (cached) {
-    try {
-      state = JSON.parse(cached);
-    } catch (e1) {}
-  }
-
-  if (state === null) {
-    var hit = null;
-    try {
-      hit = await _tmdbMatch(kind, e.title || "", year);
-    } catch (e2) {}
-    var d = null;
-    if (!hit) {
-      d = await _subjectOf(kind, did, headers);
-      if (d) {
-        if (d.intro) e.description = d.intro;
-        var names = [d.original_title].concat(d.aka || []);
-        for (var i = 0; i < names.length && !hit; i++) {
-          var q = String(names[i] || "").replace(/[（(].*$/, "").trim();
-          if (!q) continue;
-          try {
-            hit = await _tmdbMatch(kind, q, year);
-          } catch (e3) {}
-        }
-      }
-    }
-    state = hit ? { id: hit.id, mediaType: kind === "tv" ? "tv" : "movie" } : "none";
-    await _cacheSet(key, state === "none" ? "0" : JSON.stringify(state), 604800);
-  }
-
-  if (state && state !== "none") {
-    e.id = state.id;
-    e.type = "tmdb";
-    e.mediaType = state.mediaType;
-    delete e.link;
-    delete e.title;
-    delete e.posterPath;
-    delete e.subtitle;
-    delete e.rating;
-    delete e.releaseDate;
-    delete e.customHeaders;
-    delete e.description;
-    return;
-  }
-  if (!e.description) {
-    var d2 = await _subjectOf(kind, did, headers);
-    if (d2 && d2.intro) e.description = d2.intro;
-  }
-}
-
-// ---- 简介：缓存 7 天，逐页批量补齐（每页 16 条，控制在豆瓣配额内）----
-function _cleanIntro(v) {
-  return String(v || "").replace(/©豆瓣\s*$/, "").trim();
-}
-async function _introOf(kind, id, headers) {
-  var key = "ii:" + kind + ":" + id;
-  try {
-    var hit = await Widget.storage.get(key);
-    if (hit !== undefined && hit !== null && hit !== "") return String(hit);
-  } catch (e) {}
-  try {
-    var res = await Widget.http.get("https://m.douban.com/rexxar/api/v2/" + kind + "/" + id, { headers: headers });
-    var body = res && res.data !== undefined ? res.data : res;
-    if (typeof body === "string") body = JSON.parse(body);
-    var intro = _cleanIntro(body && body.intro);
-    if (intro) {
-      try {
-        await Widget.storage.set(key, intro, { ttl: 604800 });
-      } catch (e2) {}
-    }
-    return intro;
-  } catch (e) {
-    return "";
-  }
-}
-
 async function loadSuggestionItems(params = {}) {
   var type = _p(params, "type") === "tv" ? "tv" : "movie";
   var page = Number(params.page) || 1;
-  var count = 16;
+  var count = 12;
   var start = (page - 1) * count;
 
   var cred = await resolveDoubanCookie(params);
@@ -578,156 +453,8 @@ async function loadSuggestionItems(params = {}) {
     var id = String(it.id);
     if (seen[id]) return;
     seen[id] = 1;
-    // 宿主对 type:"douban" 的条目只认 id，卡片信息一律自己回豆瓣抓；
-    // 而 /{type}/{id} 有 IP 频率限制（code 1309），一页 30+ 条必超 → 成片空白卡。
-    // 所以列表改用自有条目承载卡片数据，详情由 loadDetail 交回原生 douban 条目。
-    var link = "douban:" + it.type + ":" + id;
-    var entry = { id: link, type: "url", link: link };
-    if (it.title) entry.title = String(it.title);
-    var pic = (it.pic && (it.pic.large || it.pic.normal)) || "";
-    if (pic) entry.posterPath = String(pic);
-    if (it.card_subtitle) entry.subtitle = String(it.card_subtitle);
-    var rv = it.rating && it.rating.value;
-    if (rv !== undefined && rv !== null && rv !== "" && Number(rv) > 0) entry.rating = Number(rv);
-    var pd = it.playable_date || it.release_date || "";
-    if (pd) entry.releaseDate = String(pd).slice(0, 10);
-    entry.customHeaders = {
-      Referer: "https://m.douban.com/",
-      "User-Agent": DB_UA,
-    };
-    out.push(entry);
+    out.push({ id: id, type: "douban" });
   });
-
-  // 补简介（首页信息卡读 item.description）：并发 4 条一组，失败的留空不影响列表
-  var introHeaders = {
-    Referer: "https://m.douban.com/movie",
-    "User-Agent": DB_UA,
-    "X-Requested-With": "XMLHttpRequest",
-  };
-  if (cred && cred.cookie) introHeaders.Cookie = cred.cookie;
-  for (var b = 0; b < out.length; b += 6) {
-    var chunk = out.slice(b, b + 6);
-    await Promise.all(
-      chunk.map(function (e) {
-        return _resolveEntry(e, introHeaders).catch(function () {});
-      })
-    );
-  }
-  var matched = out.filter(function (e) { return e.type === "tmdb"; }).length;
-  var withIntro = out.filter(function (e) { return e.description; }).length;
-  console.log("[豆瓣推荐] TMDB 命中 " + matched + "/" + out.length + "，豆瓣简介补齐 " + withIntro);
   console.log("[豆瓣推荐] 返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
-  return out;
-}
-
-
-// 片名归一化：去空白与标点，用于 TMDB 搜索结果比对
-function _normTitle(v) {
-  return String(v || "")
-    .toLowerCase()
-    .replace(/[\s·:：,，.。!！?？'"“”‘’()（）\[\]【】<>《》\-_\/\|#&+~]/g, "");
-}
-
-// 用豆瓣片名+年份在 TMDB 找同一个作品；命中才返回，避免绑错资源
-async function _tmdbMatch(kind, title, year) {
-  var mediaType = kind === "tv" ? "tv" : "movie";
-  var body = await Widget.tmdb.get("search/" + mediaType, {
-    params: { query: title, language: "zh-CN", include_adult: "false" },
-  });
-  var list = (body && body.results) || [];
-  var want = _normTitle(title);
-  if (!want) return null;
-  for (var i = 0; i < list.length; i++) {
-    var r = list[i];
-    if (!r || r.id === undefined || r.id === null) continue;
-    var names = [r.title, r.name, r.original_title, r.original_name];
-    var hit = false;
-    for (var j = 0; j < names.length; j++) {
-      var n = _normTitle(names[j]);
-      if (!n) continue;
-      if (n === want || (want.length >= 4 && (n.indexOf(want) >= 0 || want.indexOf(n) >= 0))) {
-        hit = true;
-        break;
-      }
-    }
-    if (!hit) continue;
-    var date = String(r.release_date || r.first_air_date || "");
-    var y = Number(date.slice(0, 4)) || 0;
-    if (year && y && Math.abs(y - year) > 1) continue;
-    return r;
-  }
-  return null;
-}
-
-// 详情：把条目交回宿主的原生 douban 详情页；顺便带一份兜底信息（单条请求，不受批量限流影响）
-async function loadDetail(link) {
-  var m = /^douban:(movie|tv):(\d+)$/.exec(String(link || "").trim());
-  if (!m) throw new Error("无法识别的豆瓣条目：" + link);
-  var kind = m[1], id = m[2];
-  var out = { id: id, type: "douban" };
-  try {
-    var key = "dd:" + kind + ":" + id;
-    var cached = await _cacheGet(key);
-    var d = null;
-    if (cached) {
-      try {
-        d = JSON.parse(cached);
-      } catch (e) {}
-    }
-    if (!d) {
-      var res = await Widget.http.get("https://m.douban.com/rexxar/api/v2/" + kind + "/" + id, {
-        headers: {
-          Referer: "https://m.douban.com/movie",
-          "User-Agent": DB_UA,
-          "X-Requested-With": "XMLHttpRequest",
-        },
-      });
-      var body = res && res.data !== undefined ? res.data : res;
-      if (typeof body === "string") body = JSON.parse(body);
-      if (body && body.title) {
-        d = {
-          title: body.title,
-          pic: body.cover_url || (body.pic && body.pic.large) || "",
-          intro: body.intro || "",
-          rating: body.rating && body.rating.value,
-          release: body.release_date || "",
-          sub: body.card_subtitle || "",
-        };
-        await _cacheSet(key, JSON.stringify(d), 604800);
-      }
-    }
-    if (d) {
-      if (d.title) out.title = String(d.title);
-      if (d.pic) out.posterPath = String(d.pic);
-      if (d.sub) out.subtitle = String(d.sub);
-      if (d.intro) out.description = String(d.intro).replace(/©豆瓣\s*$/, "").trim();
-      if (d.rating && Number(d.rating) > 0) out.rating = Number(d.rating);
-      if (d.release) out.releaseDate = String(d.release).slice(0, 10);
-      out.customHeaders = { Referer: "https://m.douban.com/", "User-Agent": DB_UA };
-      // 豆瓣原生详情页在 url 条目上绑不到播放资源，能匹配到 TMDB 就改开内置详情页
-      try {
-        var year = Number(String(d.release || "").slice(0, 4)) || Number(String(d.sub || "").slice(0, 4)) || 0;
-        var hit = await _tmdbMatch(kind, d.title || "", year);
-        if (hit) {
-          var mediaType = kind === "tv" ? "tv" : "movie";
-          var tmdbOut = {
-            id: hit.id,
-            type: "tmdb",
-            mediaType: mediaType,
-            title: d.title || hit.title || hit.name || "",
-          };
-          if (d.intro) tmdbOut.description = String(d.intro).replace(/©豆瓣\s*$/, "").trim();
-          tmdbOut.customHeaders = out.customHeaders;
-          console.log("[豆瓣推荐] 详情走 TMDB：" + hit.id + "（" + mediaType + "）");
-          return tmdbOut;
-        }
-        console.log("[豆瓣推荐] TMDB 未命中，退回豆瓣原生详情：" + kind + "/" + id);
-      } catch (e2) {
-        console.log("[豆瓣推荐] TMDB 匹配失败：" + (e2 && e2.message ? e2.message : e2));
-      }
-    }
-  } catch (e) {
-    console.log("[豆瓣推荐] 详情兜底失败：" + (e && e.message ? e.message : e));
-  }
   return out;
 }
