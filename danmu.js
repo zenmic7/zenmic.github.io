@@ -5690,6 +5690,10 @@ let nJ = "^(.*?)((.+?版)|(特(别|典))|((导|演)员|嘉宾|角色)访谈|福�
     if (!e) return null;
     let r = (t = (t = e.trim()).replace(/[０-９]/g, (e)=>String.fromCharCode(e.charCodeAt(0) - 0xff10 + 0x30))).replace(/\u3000/g, " ");
     {
+        let e = /^第\s*([0-9]+)\s*[集话話回期](?=$|[\s:：（(])/.exec(r);
+        if (e) return n0(e[1]);
+    }
+    {
         let e = /第\s*([0-9]+)\s*(?:[集话話回期])\s*$/.exec(r);
         if (e) return n0(e[1]);
     }
@@ -5768,7 +5772,8 @@ let n4 = r9({
     timestamp: nL(),
     mode: ns(n3).catch(1).optional().default(1),
     color: rJ().catch(nH).optional().default(nH),
-    content: rz()
+    content: rz(),
+    likeCount: r4().optional()
 });
 class n6 {
     get providerConfig() {
@@ -7179,13 +7184,15 @@ let or = r9({
         bulletInfo: r8(r4().transform((e)=>r9({
                 contentId: rz(),
                 content: rz(),
+                likeCount: r4().optional(),
                 showTime: rJ(),
                 color: rz().optional().default(nV).transform((e)=>parseInt(e, 16))
             }).transform((e)=>n4.safeParse({
                     id: e.contentId.toString(),
                     timestamp: e.showTime,
                     color: e.color,
-                    content: e.content
+                    content: e.content,
+                    likeCount: e.likeCount
                 }).data).safeParse(e).data)).transform((e)=>iy(e))
     })
 }), od = r9({
@@ -8471,6 +8478,7 @@ let oB = (e, t)=>{
             return null != (t = r9({
                 ids: rz(),
                 content: rz(),
+                v2_up_count: r4().optional(),
                 time: rJ().transform((e)=>e / 1000),
                 v2_color: r9({
                     color_left: oQ,
@@ -8494,7 +8502,8 @@ let oB = (e, t)=>{
                 timestamp: e.time,
                 mode: e.v2_position,
                 color: e.v2_color,
-                content: e.content
+                content: e.content,
+                likeCount: e.v2_up_count
             }).data) ? t : null;
         })).transform((e)=>iy(e))
     })
@@ -8707,6 +8716,7 @@ let au = "web_pc", ac = "1.0.0", ad = r9({
 }), am = r9({
     id: rz(),
     content: rz(),
+    up_count: r4().optional(),
     time_offset: nL().transform((e)=>e / 1000),
     content_style: rz().nullish().transform((e)=>nY(null != e ? e : "{}", r9({
             color: rz().optional().default(nV),
@@ -8729,7 +8739,8 @@ let au = "web_pc", ac = "1.0.0", ad = r9({
         timestamp: e.time_offset,
         mode: null == (t = e.content_style) ? void 0 : t.mode,
         color: null == (r = e.content_style) ? void 0 : r.color,
-        content: e.content
+        content: e.content,
+        likeCount: e.up_count
     }).data) ? n : null;
 }), ag = r9({
     barrage_list: r8(r4().transform((e)=>{
@@ -8825,6 +8836,9 @@ let { qs: aw } = nz, a_ = r9({
 }), ak = r9({
     id: rJ(),
     content: rz(),
+    extFields: r9({
+        voteUp: r4().optional()
+    }).nullish().catch(void 0),
     playat: rJ().transform((e)=>e / 1000),
     propertis: rz().nullish().transform((e)=>nY(null != e ? e : "{}", r9({
             color: rJ().optional().default(nH),
@@ -8840,7 +8854,8 @@ let { qs: aw } = nz, a_ = r9({
         timestamp: e.playat,
         mode: null == (t = e.propertis) ? void 0 : t.pos,
         color: null == (r = e.propertis) ? void 0 : r.color,
-        content: e.content
+        content: e.content,
+        likeCount: null == e.extFields ? void 0 : e.extFields.voteUp
     }).data) ? n : null;
 }), aS = r9({
     data: r9({
@@ -9650,7 +9665,8 @@ let az = class extends n6 {
                     timestamp: e.progress / 1000,
                     mode: e.mode,
                     color: e.color,
-                    content: n
+                    content: n,
+                    likeCount: e.likeNum
                 }).data) ? r : null;
             }) : (this.logger.warn("未找到弹幕，aid：", n, "cid：", i, "segmentId：", t), null);
         }).call(this);
@@ -10253,6 +10269,13 @@ function aM(e) {
 aD().scraperMap;
 let aB = aD().scraperMap, aF = r9({
     "global.content.aggregation": nk().catch(!0),
+    "global.content.preserveDanmakuColor": nk().catch(!0),
+    "global.content.minLikeCount": ns([
+        "0",
+        "10",
+        "50",
+        "100"
+    ]).catch("0"),
     "global.content.conversion": ns([
         "original",
         "tc2sc",
@@ -10272,7 +10295,9 @@ let aB = aD().scraperMap, aF = r9({
         global: {
             content: {
                 aggregation: e["global.content.aggregation"],
-                conversion: e["global.content.conversion"]
+                conversion: e["global.content.conversion"],
+                preserveDanmakuColor: e["global.content.preserveDanmakuColor"],
+                minLikeCount: Number(e["global.content.minLikeCount"]) || 0
             },
             experimental: {
                 doubanHistory: {
@@ -10891,20 +10916,22 @@ let se = new class {
                         t.color,
                         t.content
                     ].join("___") : null != (s = t.id) ? s : Math.random().toString();
-                    let n = o.get(r);
-                    n ? (t.timestamp < n.item.timestamp && (n.item = t), n.count += 1) : o.set(r, {
+                    let d = Math.max(0, Number(t.likeCount) || 0), n = o.get(r);
+                    n ? (t.timestamp < n.item.timestamp && (n.item = t), n.count += 1, n.likeCount = Math.max(n.likeCount, d)) : o.set(r, {
                         item: t,
                         count: 1,
+                        likeCount: d,
                         provider: e.provider
                     });
                 }
             }
             let l = [];
-            return o.forEach(({ item: e, count: t, provider: n })=>{
-                let i = t > 1 ? `${e.content} × ${t}` : e.content;
+            return o.forEach(({ item: e, count: t, likeCount: s, provider: n })=>{
+                let i = t > 1 ? `${e.content} × ${t}` : e.content, u = this.globalParams.global.content || {};
+                s > 0 && u.minLikeCount > 0 && s >= u.minLikeCount && (i = `${i} ${s >= 1e4 ? "♡" + Number((s / 1e4).toFixed(1)) + "万" : "♡" + s}`);
                 r && (i = r(i)), l.push({
                     cid: e.id,
-                    p: `${e.timestamp.toFixed(2)},${e.mode},${e.color},[${n}]`,
+                    p: `${e.timestamp.toFixed(2)},${e.mode},${!1 === u.preserveDanmakuColor ? nH : e.color},[${n}]`,
                     m: i
                 });
             }), l;
@@ -11671,7 +11698,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.2.4",
+    version: "0.2.5",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11750,6 +11777,48 @@ WidgetMetadata = {
                 {
                     title: "关闭",
                     value: "false"
+                }
+            ]
+        },
+        {
+            title: "保留弹幕颜色",
+            name: "global.content.preserveDanmakuColor",
+            description: "关闭后，弹幕统一显示为白色",
+            value: "true",
+            type: "enumeration",
+            enumOptions: [
+                {
+                    title: "开启",
+                    value: "true"
+                },
+                {
+                    title: "关闭",
+                    value: "false"
+                }
+            ]
+        },
+        {
+            title: "显示点赞数",
+            name: "global.content.minLikeCount",
+            description: "在高赞弹幕后面显示点赞数，如「内容 ♡274」；档位越高标出的越少（人人视频没有点赞数）",
+            value: "0",
+            type: "enumeration",
+            enumOptions: [
+                {
+                    title: "关闭",
+                    value: "0"
+                },
+                {
+                    title: "10 赞以上（较多）",
+                    value: "10"
+                },
+                {
+                    title: "50 赞以上",
+                    value: "50"
+                },
+                {
+                    title: "100 赞以上（较少）",
+                    value: "100"
                 }
             ]
         },
