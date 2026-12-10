@@ -10920,6 +10920,7 @@ function ccMediaRef(e) {
     return sm(function*() {
         let t = e && e.apiKey;
         if (!t || null == e.doubanId || "" === String(e.doubanId)) return [];
+        if (yield nE.get("mediaref:down")) return [];
         let r = "tv" === e.type, n = r && null != e.season ? Number(e.season) : null, i = r && null !== n, o = void 0 === e.episode ? void 0 : Number(e.episode);
         let a = {
             ref: {
@@ -10945,7 +10946,12 @@ function ccMediaRef(e) {
             });
             s = ccMrDoc(null == l ? void 0 : l.data);
         } catch (x) {
-            return console.error("[MediaRef] 查询失败", x instanceof Error ? x.message : x), [];
+            try {
+                yield nE.set("mediaref:down", "1", {
+                    ttl: 600000
+                });
+            } catch (x2) {}
+            return console.error("[MediaRef] 查询失败，10 分钟内不再重试", x instanceof Error ? x.message : x), [];
         }
         if (!s) return [];
         let u = {
@@ -11826,7 +11832,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.2.7",
+    version: "0.2.8",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
