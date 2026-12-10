@@ -10281,6 +10281,7 @@ let aB = aD().scraperMap, aF = r9({
         "tc2sc",
         "sc2tc"
     ]).catch("original"),
+    "global.mediaref.apiKey": rz().catch(""),
     "global.experimental.doubanHistory.enabled": nk().catch(!1),
     "global.experimental.doubanHistory.dbcl2": rz().catch(""),
     "global.experimental.doubanHistory.customComment": rz().catch("自豪的使用 Forward"),
@@ -10298,6 +10299,9 @@ let aB = aD().scraperMap, aF = r9({
                 conversion: e["global.content.conversion"],
                 preserveDanmakuColor: e["global.content.preserveDanmakuColor"],
                 minLikeCount: Number(e["global.content.minLikeCount"]) || 0
+            },
+            mediaRef: {
+                apiKey: e["global.mediaref.apiKey"]
             },
             experimental: {
                 doubanHistory: {
@@ -10838,6 +10842,139 @@ function a9(e) {
         });
     }
     return e;
+}
+function ccMrStatus(e) {
+    if ("number" == typeof e) return 3 === e ? "delisted" : 2 === e ? "seed_unconfirmed" : "confirmed";
+    let t = String(null != e ? e : "").toUpperCase();
+    return t.indexOf("DELISTED") >= 0 ? "delisted" : t.indexOf("SEED_UNCONFIRMED") >= 0 ? "seed_unconfirmed" : "confirmed";
+}
+function ccMrDoc(e) {
+    let t = null == e ? void 0 : e.document;
+    if (!t) return null;
+    let r = t.media || {};
+    return {
+        baseline: null != r.baseline ? r.baseline : null,
+        variants: (t.variants || []).map((e)=>({
+                id: e.id,
+                namespace: e.namespace,
+                isDefault: !0 === e.isDefault
+            })),
+        associations: (t.associations || []).map((e)=>({
+                id: e.id,
+                namespace: e.namespace,
+                nativeId: e.nativeId,
+                variantId: null != e.variantId ? e.variantId : null,
+                status: ccMrStatus(e.status),
+                needsReview: !0 === e.needsReview,
+                unconfirmed: !0 === e.unconfirmed,
+                segments: (e.segments || []).map((e)=>({
+                        season: Number(e.season),
+                        episodeStart: Number(e.episodeStart),
+                        episodeEnd: null == e.episodeEnd ? null : Number(e.episodeEnd),
+                        targetEpisodeStart: Number(e.targetEpisodeStart),
+                        baseline: e.baseline,
+                        nonLinear: !0 === e.nonLinear,
+                        needsReview: !0 === e.needsReview
+                    }))
+            }))
+    };
+}
+function ccMrResolve(e, t, r) {
+    let n = null;
+    for (let i of e.variants) if (i.namespace === t && i.isDefault) {
+        n = i;
+        break;
+    }
+    if (!n) return null;
+    let i = e.associations.filter((e)=>e.namespace === t && e.variantId === n.id && "delisted" !== e.status && "confirmed" === e.status && !e.unconfirmed);
+    if (!i.length) return null;
+    let o = i.filter((e)=>!e.segments.length), a = i.filter((e)=>e.segments.length);
+    if (a.length && void 0 !== r.season && void 0 !== r.episode) for (let s of a) for (let l of s.segments) {
+        if (l.season !== r.season || r.episode < l.episodeStart || null !== l.episodeEnd && r.episode > l.episodeEnd) continue;
+        if (l.needsReview || s.needsReview || null === e.baseline || l.baseline !== e.baseline) return null;
+        if (l.nonLinear) return null;
+        return {
+            nativeId: s.nativeId,
+            episodeNumber: l.targetEpisodeStart + (r.episode - l.episodeStart)
+        };
+    }
+    return o.length ? {
+        nativeId: o[0].nativeId,
+        episodeNumber: void 0 === r.episode ? void 0 : r.episode
+    } : null;
+}
+function ccMrIdFields(e, t) {
+    return "tencent" === e ? {
+        cid: t
+    } : "youku" === e ? {
+        showId: t
+    } : "iqiyi" === e ? {
+        entityId: t
+    } : "bilibili" === e ? {
+        seasonId: String(t).replace(/^ss/i, "")
+    } : {
+        dramaId: t
+    };
+}
+function ccMediaRef(e) {
+    return sm(function*() {
+        let t = e && e.apiKey;
+        if (!t || null == e.doubanId || "" === String(e.doubanId)) return [];
+        let r = "tv" === e.type, n = r && null != e.season ? Number(e.season) : null, i = r && null !== n, o = void 0 === e.episode ? void 0 : Number(e.episode);
+        let a = {
+            ref: {
+                douban: String(e.doubanId)
+            }
+        };
+        i && (a.season = n), a.namespaceGroup = "NAMESPACE_GROUP_PLATFORM";
+        let s;
+        try {
+            let l = yield new eh().post("https://api.mediaref.org/mediaref.v1.MediaService/GetMedia", a, {
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-API-Key": t
+                },
+                timeout: 3,
+                successStatus: [
+                    200
+                ],
+                cache: {
+                    cacheKey: "mediaref:douban:" + e.doubanId + ":" + (i ? n : "-"),
+                    ttl: 86400000
+                }
+            });
+            s = ccMrDoc(null == l ? void 0 : l.data);
+        } catch (x) {
+            return console.error("[MediaRef] 查询失败", x instanceof Error ? x.message : x), [];
+        }
+        if (!s) return [];
+        let u = {
+            season: i ? n : void 0,
+            episode: o
+        }, d = [];
+        for (let l of [
+            "tencent",
+            "youku",
+            "iqiyi",
+            "bilibili",
+            "mgtv"
+        ]) {
+            let c = ccMrResolve(s, l, u);
+            if (!c) continue;
+            try {
+                let p = se.scraperMap[l].generateIdString(ccMrIdFields(l, c.nativeId));
+                d.push(void 0 === c.episodeNumber ? {
+                    provider: l,
+                    idString: p
+                } : {
+                    provider: l,
+                    idString: p,
+                    episodeNumber: c.episodeNumber
+                });
+            } catch (x) {}
+        }
+        return d;
+    })();
 }
 let se = new class {
     get conversionConverter() {
@@ -11689,7 +11826,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.2.6",
+    version: "0.2.7",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -11812,6 +11949,13 @@ WidgetMetadata = {
                     value: "100"
                 }
             ]
+        },
+        {
+            title: "MediaRef API Key",
+            name: "global.mediaref.apiKey",
+            description: "留空不启用。在 mediaref.org 注册后到「API 密钥」页创建；用豆瓣编号精确匹配各平台分集，避免集数错位；查询失败会自动回退到原来的匹配",
+            value: "",
+            type: "input"
         },
         {
             title: `[${nZ.renren}] 弹幕模式`,
@@ -12096,6 +12240,23 @@ WidgetMetadata = {
             if (e.length) return s(e);
         }
         let d = [], h = new sd(), { doubanIds: f, videoPlatformInfo: p } = yield h.getEpisodeParams(e);
+        if (r && r.global.mediaRef && r.global.mediaRef.apiKey && f && f.length) {
+            try {
+                let ccMrParams = yield ccMediaRef({
+                    apiKey: r.global.mediaRef.apiKey,
+                    doubanId: f[0],
+                    type: i,
+                    season: "tv" === i ? u : null,
+                    episode: void 0 === o ? void 0 : Number(o)
+                });
+                if (ccDiag("mr=" + ccMrParams.length), ccMrParams.length) {
+                    let ccMrEps = yield a(ccMrParams, !1);
+                    if (ccMrEps.length) return s(ccMrEps);
+                }
+            } catch (ccMrErr) {
+                console.error("[MediaRef] 失败，回退豆瓣匹配", ccMrErr);
+            }
+        }
         d = d.concat("tv" !== i ? p : p.map((e)=>{
             if ("tencent" !== e.provider) return e;
             try {
