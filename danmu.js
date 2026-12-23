@@ -11832,7 +11832,7 @@ WidgetMetadata = {
     title: "豆瓣弹幕",
     description: "多平台弹幕聚合 + 豆瓣书影音自动同步（CookieCloud 自动获取 dbcl2）",
     author: "Zen",
-    version: "0.2.8",
+    version: "0.2.9",
     site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/danmu.js",
     requiredVersion: "0.0.2",
     globalParams: [
@@ -12245,7 +12245,7 @@ WidgetMetadata = {
             let e = yield a(c, !1);
             if (e.length) return s(e);
         }
-        let d = [], h = new sd(), { doubanIds: f, videoPlatformInfo: p } = yield h.getEpisodeParams(e);
+        let d = [], ccMrHit = null, h = new sd(), { doubanIds: f, videoPlatformInfo: p } = yield h.getEpisodeParams(e);
         if (r && r.global.mediaRef && r.global.mediaRef.apiKey && f && f.length) {
             try {
                 let ccMrParams = yield ccMediaRef({
@@ -12257,7 +12257,8 @@ WidgetMetadata = {
                 });
                 if (ccDiag("mr=" + ccMrParams.length), ccMrParams.length) {
                     let ccMrEps = yield a(ccMrParams, !1);
-                    if (ccMrEps.length) return s(ccMrEps);
+                    // 不要在这里直接 return：会绕过兜底标记源和“待确认”写入，MediaRef 命中时也得默认无弹幕
+                    if (ccMrEps.length) ccMrHit = ccMrEps;
                 }
             } catch (ccMrErr) {
                 console.error("[MediaRef] 失败，回退豆瓣匹配", ccMrErr);
@@ -12317,11 +12318,11 @@ WidgetMetadata = {
         } catch (e) {
             console.error(e);
         }
-        if ("always" === n) {
+        if ("always" === n && !ccMrHit) {
             let t = yield se.getEpisodeParams(e);
             d = d.concat(t);
         }
-        let m = yield a(d);
+        let m = ccMrHit ? ccMrHit : (yield a(d));
         if (!m.length && "auto" === n) {
             let t = yield se.getEpisodeParams(e);
             m = yield a(t);
