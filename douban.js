@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.1.6",
+  version: "0.1.8",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -412,11 +412,13 @@ async function resolveDoubanCookie(params) {
 async function loadSuggestionItems(params = {}) {
   var type = _p(params, "type") === "tv" ? "tv" : "movie";
   var page = Number(params.page) || 1;
-  var count = 12;
+  var count = 20;
   var start = (page - 1) * count;
 
   var cred = await resolveDoubanCookie(params);
+  var cookie = cred && cred.cookie ? cred.cookie : "";
   var ck = cred && cred.ck ? encodeURIComponent(cred.ck) : "";
+
   var url =
     "https://m.douban.com/rexxar/api/v2/" +
     type +
@@ -428,20 +430,13 @@ async function loadSuggestionItems(params = {}) {
     ck;
 
   var headers = {
-    Referer: type === "tv" ? "https://m.douban.com/tv/" : "https://m.douban.com/movie/",
+    Referer: "https://m.douban.com/movie",
+    Cookie: cookie,
     "User-Agent": DB_UA,
-    "X-Requested-With": "XMLHttpRequest",
   };
-  if (cred && cred.cookie) headers.Cookie = cred.cookie;
 
-  var data;
-  try {
-    var res = await Widget.http.get(url, { headers: headers });
-    data = res && res.data !== undefined ? res.data : res;
-  } catch (e) {
-    console.error("[豆瓣推荐] 请求失败：" + (e && e.message ? e.message : e));
-    throw new Error("豆瓣推荐请求失败");
-  }
+  var res = await Widget.http.get(url, { headers: headers });
+  var data = res && res.data !== undefined ? res.data : res;
   if (typeof data === "string") {
     try {
       data = JSON.parse(data);
@@ -455,39 +450,13 @@ async function loadSuggestionItems(params = {}) {
   }
 
   var out = [], seen = {};
-  data.items.forEach(function (it) {
-    if (!it || it.id === undefined || it.id === null || it.id === "") return;
-    var mt = it.type === "tv" ? "tv" : it.type === "movie" ? "movie" : "";
-    if (!mt) return;
-    var id = String(it.id);
+  data.items.forEach(function (item) {
+    if (!item || item.id === undefined || item.id === null || item.id === "") return;
+    var id = String(item.id);
     if (seen[id]) return;
     seen[id] = 1;
-
-    var poster =
-      (it.pic && (it.pic.large || it.pic.normal)) || it.cover_url || "";
-    var rv = it.rating && typeof it.rating.value === "number" ? it.rating.value : 0;
-    var year = "";
-    if (it.year) year = String(it.year);
-    else if (it.release_date) year = String(it.release_date).slice(0, 10);
-
-    var item = {
-      id: id,
-      type: "douban",
-      mediaType: mt,
-      customHeaders: {
-        Referer: "https://m.douban.com/",
-        "User-Agent": DB_UA,
-      },
-    };
-    if (it.title) item.title = String(it.title);
-    if (it.card_subtitle) item.subtitle = String(it.card_subtitle);
-    if (poster) item.posterPath = String(poster);
-    if (year) item.releaseDate = year;
-    if (rv > 0) item.rating = rv;
-    out.push(item);
+    out.push({ id: id, type: "douban" });
   });
-  console.log(
-    "[豆瓣推荐] " + type + " 第 " + page + " 页返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）"
-  );
+  console.log("[豆瓣推荐] " + type + " 第 " + page + " 页返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
   return out;
 }
