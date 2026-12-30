@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.1.7",
+  version: "0.1.6",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
@@ -409,97 +409,6 @@ async function resolveDoubanCookie(params) {
   return null;
 }
 
-// ==================== TMDB 映射（照官方「豆瓣榜单」0.8.1 的做法：只按中文名+年份精确匹配） ====================
-
-function _mNorm(s) {
-  return String(s === undefined || s === null ? "" : s).trim().toLowerCase();
-}
-
-function _mapKey(mt, id) {
-  return "map:" + mt + ":" + id;
-}
-
-function _mapGet(mt, id) {
-  try {
-    var raw = Widget.storage.get(_mapKey(mt, id));
-    if (!raw) return null;
-    var o = JSON.parse(raw);
-    if (!o || typeof o.v !== "string") return null;
-    if (Date.now() - (o.t || 0) > 7 * 86400000) return null;
-    return o;
-  } catch (e) {
-    return null;
-  }
-}
-
-function _mapSet(mt, id, tmdbId) {
-  try {
-    var prev = null;
-    try { prev = JSON.parse(Widget.storage.get(_mapKey(mt, id))); } catch (e2) {}
-    Widget.storage.set(
-      _mapKey(mt, id),
-      JSON.stringify({
-        v: String(tmdbId),
-        p: prev && prev.p ? prev.p : "",
-        b: prev && prev.b ? prev.b : "",
-        t: Date.now(),
-      })
-    );
-  } catch (e) {}
-}
-
-async function _tmdbMatch(it, mt) {
-  var cached = _mapGet(mt, it.id);
-  if (cached) {
-    if (cached.v === "0") return null;
-    return { id: cached.v, poster: cached.p || "", backdrop: cached.b || "" };
-  }
-  var names = {};
-  [it.title, it.original_title].forEach(function (x) {
-    if (x) names[_mNorm(x)] = 1;
-  });
-  if (!Object.keys(names).length) {
-    _mapSet(mt, it.id, "0");
-    return null;
-  }
-  var year = it.year ? String(it.year).slice(0, 4) : "";
-  var failed = false;
-  try {
-    var body = await Widget.tmdb.get("search/" + mt, {
-      params: { query: it.title, language: "zh-CN" },
-    });
-    var results = (body && body.results) || [];
-    var hits = results.filter(function (r) {
-      if (!r || !Number.isSafeInteger(r.id) || r.id <= 0) return false;
-      var cand = [r.title, r.name, r.original_title, r.original_name].filter(function (x) {
-        return typeof x === "string";
-      });
-      if (!cand.some(function (x) { return names[_mNorm(x)] === 1; })) return false;
-      var ds = r.release_date || r.first_air_date;
-      var y = typeof ds === "string" ? ds.slice(0, 4) : "";
-      if (year && y && year !== y) return false;
-      return true;
-    });
-    if (hits.length === 1) {
-      var h = hits[0];
-      try {
-        var prev = null;
-        try { prev = JSON.parse(Widget.storage.get(_mapKey(mt, it.id))); } catch (e2) {}
-        Widget.storage.set(
-          _mapKey(mt, it.id),
-          JSON.stringify({ v: String(h.id), p: h.poster_path || "", b: h.backdrop_path || "", t: Date.now() })
-        );
-      } catch (e3) {}
-      return { id: String(h.id), poster: h.poster_path || "", backdrop: h.backdrop_path || "" };
-    }
-  } catch (e) {
-    failed = true;
-    console.log("[豆瓣推荐] TMDB 搜索失败(" + it.id + ")：" + (e && e.message ? e.message : e));
-  }
-  if (!failed) _mapSet(mt, it.id, "0");
-  return null;
-}
-
 async function loadSuggestionItems(params = {}) {
   var type = _p(params, "type") === "tv" ? "tv" : "movie";
   var page = Number(params.page) || 1;
@@ -545,7 +454,7 @@ async function loadSuggestionItems(params = {}) {
     return [];
   }
 
-  var picked = [], seen = {};
+  var out = [], seen = {};
   data.items.forEach(function (it) {
     if (!it || it.id === undefined || it.id === null || it.id === "") return;
     var mt = it.type === "tv" ? "tv" : it.type === "movie" ? "movie" : "";
@@ -553,37 +462,16 @@ async function loadSuggestionItems(params = {}) {
     var id = String(it.id);
     if (seen[id]) return;
     seen[id] = 1;
-    picked.push({ it: it, mt: mt, id: id });
-  });
 
-  var matches = await Promise.all(
-    picked.map(function (p) {
-      return _tmdbMatch(p.it, p.mt).catch(function () { return null; });
-    })
-  );
-
-  var out = [], hit = 0;
-  picked.forEach(function (p, idx) {
-    var it = p.it, mt = p.mt;
-    var m = matches[idx];
-    var poster = (it.pic && (it.pic.large || it.pic.normal)) || it.cover_url || "";
+    var poster =
+      (it.pic && (it.pic.large || it.pic.normal)) || it.cover_url || "";
     var rv = it.rating && typeof it.rating.value === "number" ? it.rating.value : 0;
-    var year = it.year ? String(it.year) : it.release_date ? String(it.release_date).slice(0, 10) : "";
+    var year = "";
+    if (it.year) year = String(it.year);
+    else if (it.release_date) year = String(it.release_date).slice(0, 10);
 
-    if (m && m.id) {
-      hit++;
-      var item = { id: m.id, type: "tmdb", mediaType: mt };
-      if (it.title) item.title = String(it.title);
-      if (year) item.releaseDate = year;
-      if (rv > 0) item.rating = String(rv);
-      if (m.poster) item.posterPath = m.poster;
-      if (m.backdrop) item.backdropPath = m.backdrop;
-      out.push(item);
-      return;
-    }
-
-    var fb = {
-      id: p.id,
+    var item = {
+      id: id,
       type: "douban",
       mediaType: mt,
       customHeaders: {
@@ -591,16 +479,15 @@ async function loadSuggestionItems(params = {}) {
         "User-Agent": DB_UA,
       },
     };
-    if (it.title) fb.title = String(it.title);
-    if (it.card_subtitle) fb.subtitle = String(it.card_subtitle);
-    if (poster) fb.posterPath = String(poster);
-    if (year) fb.releaseDate = year;
-    if (rv > 0) fb.rating = rv;
-    out.push(fb);
+    if (it.title) item.title = String(it.title);
+    if (it.card_subtitle) item.subtitle = String(it.card_subtitle);
+    if (poster) item.posterPath = String(poster);
+    if (year) item.releaseDate = year;
+    if (rv > 0) item.rating = rv;
+    out.push(item);
   });
-
   console.log(
-    "[豆瓣推荐] " + type + " 第 " + page + " 页 " + out.length + " 条：TMDB 命中 " + hit + "，豆瓣兜底 " + (out.length - hit) + "（登录态：" + (cred ? "有" : "无") + "）"
+    "[豆瓣推荐] " + type + " 第 " + page + " 页返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）"
   );
   return out;
 }
