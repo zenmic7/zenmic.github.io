@@ -4,16 +4,15 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.1.8",
+  version: "0.1.1",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   modules: [
     {
-      id: "suggest",
       title: "豆瓣个性化推荐",
       requiresWebView: false,
       functionName: "loadSuggestionItems",
-      cacheDuration: 600,
+      cacheDuration: 43200,
       params: [
         {
           name: "type",
@@ -412,28 +411,26 @@ async function resolveDoubanCookie(params) {
 async function loadSuggestionItems(params = {}) {
   var type = _p(params, "type") === "tv" ? "tv" : "movie";
   var page = Number(params.page) || 1;
-  var count = 20;
+  var count = 40;
   var start = (page - 1) * count;
 
   var cred = await resolveDoubanCookie(params);
-  var cookie = cred && cred.cookie ? cred.cookie : "";
-  var ck = cred && cred.ck ? encodeURIComponent(cred.ck) : "";
-
   var url =
     "https://m.douban.com/rexxar/api/v2/" +
     type +
-    "/suggestion?start=" +
+    "/recommend?start=" +
     start +
     "&count=" +
     count +
-    "&new_struct=1&with_review=1&ck=" +
-    ck;
+    "&ck=" +
+    (cred && cred.ck ? encodeURIComponent(cred.ck) : "");
 
   var headers = {
     Referer: "https://m.douban.com/movie",
-    Cookie: cookie,
     "User-Agent": DB_UA,
+    "X-Requested-With": "XMLHttpRequest",
   };
+  if (cred && cred.cookie) headers.Cookie = cred.cookie;
 
   var res = await Widget.http.get(url, { headers: headers });
   var data = res && res.data !== undefined ? res.data : res;
@@ -444,19 +441,20 @@ async function loadSuggestionItems(params = {}) {
       data = null;
     }
   }
-  if (!data || !Array.isArray(data.items)) {
+  if (!data || !data.items) {
     console.log("[豆瓣推荐] 无数据返回");
     return [];
   }
 
   var out = [], seen = {};
-  data.items.forEach(function (item) {
-    if (!item || item.id === undefined || item.id === null || item.id === "") return;
-    var id = String(item.id);
+  data.items.forEach(function (it) {
+    if (!it || it.id === undefined || it.id === null) return;
+    if (it.type !== "movie" && it.type !== "tv") return;
+    var id = String(it.id);
     if (seen[id]) return;
     seen[id] = 1;
     out.push({ id: id, type: "douban" });
   });
-  console.log("[豆瓣推荐] " + type + " 第 " + page + " 页返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
+  console.log("[豆瓣推荐] 返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
   return out;
 }
