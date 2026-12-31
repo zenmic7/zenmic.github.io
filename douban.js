@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.2.0",
+  version: "0.2.1",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   globalParams: [
@@ -473,8 +473,19 @@ async function loadSuggestionItems(params = {}) {
     seen[id] = 1;
     out.push({ id: id, type: "douban" });
   });
+  var diag = "";
+  try {
+    var echoRes = await Widget.http.get("https://web.zenmic.top/echo-cookie?ts=" + Date.now(), {
+      headers: { Cookie: "probe=1" },
+    });
+    var echoTxt = echoRes && echoRes.data !== undefined ? echoRes.data : echoRes;
+    diag = " echo=" + (String(echoTxt).indexOf("probe=1") >= 0 ? "sent" : "stripped");
+  } catch (e) {
+    diag = " echo=err";
+  }
   console.log(
-    "[豆瓣推荐] " + type + " 第 " + page + " 页返回 " + out.length + " 条（" + (cred ? "个性化" : "匿名") + "）"
+    "[豆瓣推荐] " + type + " 第 " + page + " 页返回 " + out.length + " 条（" + (cred ? "个性化" : "匿名") +
+      " total=" + data.total + " clen=" + cookie.length + diag + "）"
   );
   return out;
 }
