@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.2.1",
+  version: "0.2.2",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   globalParams: [
@@ -373,7 +373,7 @@ async function resolveDoubanCookie(params) {
   var pwd = _p(params, "cc_password");
 
   if (host && uuid && pwd) {
-    var key = "cc:douban:" + host + "|" + uuid + "|" + _ccHex(_ccMd5(_ccUtf8Bytes(host + uuid + pwd))).slice(0, 8);
+    var key = "cc:douban:v2:" + host + "|" + uuid + "|" + _ccHex(_ccMd5(_ccUtf8Bytes(host + uuid + pwd))).slice(0, 8);
     var cached = await _cacheGet(key);
     if (cached) {
       try {
@@ -391,7 +391,7 @@ async function resolveDoubanCookie(params) {
         var payload = ccDecryptLegacy(body.encrypted, uuid, pwd);
         var picked = ccPickDoubanCookies(payload);
         if (picked) {
-          await _cacheSet(key, JSON.stringify(picked), 21600000);
+          await _cacheSet(key, JSON.stringify(picked), 1800000);
           console.log("[CookieCloud] 取到豆瓣 cookie，长度 " + picked.cookie.length + "，ck=" + (picked.ck ? "有" : "无"));
           return picked;
         }
