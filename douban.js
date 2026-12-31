@@ -4,7 +4,7 @@ WidgetMetadata = {
   title: "豆瓣个性化推荐",
   description: "根据豆瓣个人口味生成推荐列表；登录态由 CookieCloud 自动获取，无需手工粘贴 Cookie",
   author: "Zen",
-  version: "0.1.9",
+  version: "0.2.0",
   site: "https://github.com/zenmic7/zenmic.github.io/blob/ForwardWidget/douban.js",
   requiredVersion: "0.0.1",
   globalParams: [
@@ -420,15 +420,29 @@ async function loadSuggestionItems(params = {}) {
   var cookie = cred && cred.cookie ? cred.cookie : "";
   var ck = cred && cred.ck ? encodeURIComponent(cred.ck) : "";
 
-  var url =
-    "https://m.douban.com/rexxar/api/v2/" +
-    type +
-    "/suggestion?start=" +
-    start +
-    "&count=" +
-    count +
-    "&new_struct=1&with_review=1&ck=" +
-    ck;
+  var url;
+  if (cred) {
+    // 登录态：/recommend 才按个人口味出内容（total 80，混有 tags/playlist/ad 需过滤）
+    url =
+      "https://m.douban.com/rexxar/api/v2/" +
+      type +
+      "/recommend?start=" +
+      start +
+      "&count=" +
+      count +
+      "&ck=" +
+      ck;
+  } else {
+    // 匿名：/suggestion 才有 20 条可用内容
+    url =
+      "https://m.douban.com/rexxar/api/v2/" +
+      type +
+      "/suggestion?start=" +
+      start +
+      "&count=" +
+      count +
+      "&new_struct=1&with_review=1&ck=";
+  }
 
   var headers = {
     Referer: "https://m.douban.com/movie",
@@ -453,11 +467,14 @@ async function loadSuggestionItems(params = {}) {
   var out = [], seen = {};
   data.items.forEach(function (item) {
     if (!item || item.id === undefined || item.id === null || item.id === "") return;
+    if (cred && item.type && item.type !== type) return; // 过滤 tags / playlist / ad
     var id = String(item.id);
     if (seen[id]) return;
     seen[id] = 1;
     out.push({ id: id, type: "douban" });
   });
-  console.log("[豆瓣推荐] " + type + " 第 " + page + " 页返回 " + out.length + " 条（登录态：" + (cred ? "有" : "无") + "）");
+  console.log(
+    "[豆瓣推荐] " + type + " 第 " + page + " 页返回 " + out.length + " 条（" + (cred ? "个性化" : "匿名") + "）"
+  );
   return out;
 }
